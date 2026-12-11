@@ -1,0 +1,12 @@
+{
+  "name": "autoshares",
+  "private": true,
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @autoshares/web",
+    "build": "npm run build --workspace @autoshares/web",
+    "test": "npm run test --workspace @autoshares/web"
+  }
+}

@@ -1,0 +1,23 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap');
+
+:root { font-family: 'DM Sans', 'Noto Sans KR', sans-serif; color: #202722; background: #f5f6f2; font-synthesis: none; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { min-height: 100vh; padding: 36px clamp(24px, 6vw, 88px); }
+header { display: flex; align-items: center; gap: 10px; font-size: 19px; letter-spacing: -.04em; }
+.mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: white; background: #32644c; font-weight: 700; }
+.panel { max-width: 440px; margin: clamp(90px, 16vh, 160px) auto 0; }
+.eyebrow { color: #527b63; font-size: 13px; font-weight: 700; letter-spacing: .04em; }
+h1 { margin: 12px 0; font-size: clamp(34px, 6vw, 46px); letter-spacing: -.06em; }
+.description { color: #69736a; line-height: 1.6; }
+form { display: grid; gap: 9px; margin-top: 36px; }
+label { margin-top: 12px; font-size: 14px; font-weight: 700; }
+.optional, .hint { color: #7b847d; font-weight: 400; }
+.hint { margin: 0 0 2px; font-size: 13px; }
+input { width: 100%; padding: 14px; border: 1px solid #d6ddd5; border-radius: 9px; background: white; font: inherit; }
+input:focus { outline: 2px solid #67977b; outline-offset: 1px; }
+button { padding: 14px; margin-top: 16px; border: 0; border-radius: 9px; background: #32644c; color: white; font: inherit; font-weight: 700; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+.secondary { width: 100%; color: #41644e; background: transparent; border: 1px solid #c7d2c9; }
+.error { color: #a03d32; font-size: 14px; }
+.success { color: #32644c; font-size: 14px; }

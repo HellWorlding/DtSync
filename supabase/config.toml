@@ -1,0 +1,30 @@
+project_id = "autoshares"
+
+[api]
+port = 56321
+
+[db]
+port = 56322
+shadow_port = 56320
+
+[studio]
+port = 56323
+
+[local_smtp]
+port = 56324
+
+[analytics]
+port = 56327
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+additional_redirect_urls = [
+  "http://localhost:5173/auth/callback",
+  "http://127.0.0.1:5173/auth/callback",
+]
+enable_signup = false
+enable_anonymous_sign_ins = false
+
+[auth.email]
+enable_signup = false
