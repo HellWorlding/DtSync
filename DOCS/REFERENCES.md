@@ -1,6 +1,6 @@
 # 참고 사례와 설계에 반영한 점
 
-| 프로젝트 | 원문에서 확인한 동작 | Autoshares에 적용할 결정 |
+| 프로젝트 | 원문에서 확인한 동작 | DTSync에 적용할 결정 |
 |---|---|---|
 | PairDrop | 브라우저에서 파일·메시지를 전송하고 WebRTC와 WebSocket을 쓴다. [공식 저장소](https://github.com/schlagmichdoch/PairDrop) | 드롭과 붙여넣기를 같은 화면에 둔다. 오프라인인 상대 PC를 위해 서버에 완료된 원본을 보존한다 |
 | LocalSend | 로컬 네트워크에서 근처 기기로 파일과 메시지를 보낸다. [공식 저장소](https://github.com/localsend/localsend) | 기기 이름을 눈에 띄게 표시한다. 개인 인박스에선 같은 계정의 기기가 자동으로 같은 목록을 보게 한다 |

@@ -1,4 +1,4 @@
-project_id = "autoshares"
+project_id = "dtsync"
 
 [api]
 port = 56321

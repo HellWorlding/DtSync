@@ -1,5 +1,5 @@
 {
-  "name": "@autoshares/web",
+  "name": "@dtsync/web",
   "private": true,
   "type": "module",
   "scripts": {

@@ -1,0 +1,33 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(*.pem)",
+      "Read(*.key)",
+      "Read(*.p12)",
+      "Read(*.pfx)",
+      "Read(*.keystore)",
+      "Read(*.jks)",
+      "Read(credentials.json)",
+      "Read(service-account*.json)",
+      "Read(.netrc)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyRead": [
+        "./.env", "./.env.*", "./**/.env", "./**/.env.*",
+        "./*.pem", "./**/*.pem", "./*.key", "./**/*.key",
+        "./*.p12", "./**/*.p12", "./*.pfx", "./**/*.pfx",
+        "./*.keystore", "./**/*.keystore", "./*.jks", "./**/*.jks",
+        "./credentials.json", "./**/credentials.json",
+        "./service-account*.json", "./**/service-account*.json",
+        "./.netrc", "./**/.netrc"
+      ]
+    }
+  }
+}
