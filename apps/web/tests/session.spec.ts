@@ -66,3 +66,17 @@ test('잘못된 로그인 정보를 거부한다', async ({ page }) => {
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByRole('button', { name: '로그아웃' })).toHaveCount(0);
 });
+
+test('기기 이름 저장소를 읽을 수 없어도 로그인 화면이 유지된다', async ({ page }) => {
+  await mockAuth(page);
+  await page.addInitScript(() => {
+    const original = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key.startsWith('dtsync:device:')) throw new DOMException('Blocked', 'SecurityError');
+      return original.call(this, key);
+    };
+  });
+  await login(page, users[0].email);
+  await expect(page.getByLabel('기기 이름')).toHaveValue('');
+  await expect(page.getByLabel('텍스트 보내기')).toBeVisible();
+});

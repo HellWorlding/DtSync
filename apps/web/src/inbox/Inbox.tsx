@@ -11,6 +11,7 @@ export function Inbox({ client, sourceLabel }: { client: SupabaseClient; sourceL
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [notice, setNotice] = useState('');
   const [fallback, setFallback] = useState<{ id: string; body: string } | null>(null);
   const request = useRef<{ id: string; body: string; sourceLabel: string | null } | null>(null);
@@ -25,10 +26,10 @@ export function Inbox({ client, sourceLabel }: { client: SupabaseClient; sourceL
       const page = await listItems(client);
       if (mounted.current && sequence === loadSequence.current) {
         setItems(page.items);
-        setError('');
+        setLoadError('');
       }
     } catch (reason) {
-      if (mounted.current && sequence === loadSequence.current) setError(describeError(reason));
+      if (mounted.current && sequence === loadSequence.current) setLoadError(describeError(reason));
     } finally {
       if (mounted.current && sequence === loadSequence.current) setLoading(false);
     }
@@ -113,6 +114,7 @@ export function Inbox({ client, sourceLabel }: { client: SupabaseClient; sourceL
       <button type="submit" disabled={sending}>{sending ? '보내는 중…' : '보내기'}</button>
     </form>
     {error && <p className="error" role="alert">{error}</p>}
+    {loadError && <p className="error" role="alert">{loadError}</p>}
     {notice && <p className="success" role="status">{notice}</p>}
     <h3>최근 항목</h3>
     {loading && <p className="hint" role="status">불러오는 중…</p>}

@@ -58,3 +58,30 @@ test('전송 응답 유실 후 초안과 요청 ID로 재시도하고 원문을 
   await page.getByRole('button', { name: '복사', exact: true }).click();
   await expect(page.getByLabel('직접 선택해서 복사해 주세요')).toHaveValue(original);
 });
+
+test('목록 응답이 늦게 도착해도 전송 실패 안내가 유지된다', async ({ page }) => {
+  let releaseList!: () => void;
+  const listWait = new Promise<void>(resolve => { releaseList = resolve; });
+  await page.route('**/auth/v1/**', async route => route.fulfill({ json: {
+    access_token: 'test-access', refresh_token: 'test-refresh', token_type: 'bearer', expires_in: 3600,
+    user: { id: '00000000-0000-4000-8000-000000000001', email: 'one@example.test', aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' },
+  } }));
+  await page.route('**/rest/v1/rpc/**', async route => {
+    if (new URL(route.request().url()).pathname.endsWith('/list_items')) {
+      await listWait;
+      return route.fulfill({ json: { items: [], next_cursor: null, revision: 0 } });
+    }
+    return route.abort('failed');
+  });
+  await page.goto('/');
+  await page.getByLabel('이메일').fill('one@example.test');
+  await page.getByLabel('비밀번호').fill('test-password');
+  await page.getByRole('button', { name: '로그인', exact: true }).click();
+  await page.getByLabel('텍스트 보내기').fill('가상 초안');
+  await page.getByRole('button', { name: '보내기', exact: true }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  releaseList();
+  await expect(page.getByText('아직 보낸 항목이 없습니다.')).toBeVisible();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByLabel('텍스트 보내기')).toHaveValue('가상 초안');
+});

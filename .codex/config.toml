@@ -1,0 +1,26 @@
+default_permissions = "dtsync-safe"
+
+[permissions.dtsync-safe]
+extends = ":workspace"
+
+[permissions.dtsync-safe.filesystem]
+glob_scan_max_depth = 8
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.config/gcloud" = "deny"
+"~/.kube" = "deny"
+"~/.netrc" = "deny"
+"~/.git-credentials" = "deny"
+
+[permissions.dtsync-safe.filesystem.":workspace_roots"]
+"**/.env" = "deny"
+"**/.env.*" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+"**/*.p12" = "deny"
+"**/*.pfx" = "deny"
+"**/*.jks" = "deny"
+"**/*.keystore" = "deny"
+"**/credentials.json" = "deny"
+"**/service-account*.json" = "deny"
+"**/.netrc" = "deny"

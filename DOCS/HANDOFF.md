@@ -4,7 +4,9 @@
 
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.
 
-PR-02~04는 아직 완료가 아니다. 로컬 Supabase 빈 DB에 마이그레이션 4개를 적용하고 `supabase/tests/`의 두 SQL 파일을 `psql -v ON_ERROR_STOP=1`로 각각 실행해 통과했다. 가상 계정의 원문·크기 경계·재시도·검색·페이지 이동·계정 격리·삭제를 확인했으나 동시 요청, 기존 사용자가 있는 DB에서의 마이그레이션, 실제 인증과 두 기기 왕복은 미검증이다. `supabase test db`는 두 파일이 TAP 계획을 출력하지 않아 실패한다. TAP 형식으로 전환하거나 직접 psql 실행 방법을 명시해야 한다.
+PR-02~04는 아직 완료가 아니다. 로컬 Supabase 빈 DB에 마이그레이션 4개를 적용하고 `supabase/tests/`의 두 SQL 파일을 `psql -v ON_ERROR_STOP=1`로 각각 실행해 통과했다. 가상 계정의 원문·크기 경계·재시도·검색·페이지 이동·계정 격리·삭제를 확인했다. 실제 인증과 두 기기 왕복은 미검증이다. `supabase test db`는 두 파일이 TAP 계획을 출력하지 않아 실패한다. TAP 형식으로 전환하거나 직접 psql 실행 방법을 명시해야 한다.
+
+추가 검증: 독립 임시 PostgreSQL DB에 합성 `auth.users`와 기존 사용자를 만든 뒤 네 마이그레이션을 적용해 revision 0 백필을 확인했다. 두 연결의 동일 요청을 실제로 겹쳐 동일 응답, 항목 1건, revision 1을 확인했다. 임시 DB는 삭제했다. 이는 실제 Supabase 전체 인증 스키마에서 기존 사용자를 대상으로 한 마이그레이션 검증은 아니다.
 
 작업 위치는 `~/DtSync`다. `main` 브랜치에 Git 저장소가 초기화되어 있다. PR-01에서 package.json, 웹 설정과 HTML, Supabase 설정, Playwright 테스트 초안을 만들었다. 로그인 화면과 세션 코드를 작성했으며 실제 계정 및 실기기 검증은 진행하지 못했다.
 
@@ -12,7 +14,9 @@ PR-01은 이메일 주소와 비밀번호로 로그인하는 React 화면, 세�
 
 지정 의존성 설치와 빌드에 성공했고, macOS의 Playwright 모의 테스트 3개가 통과했다. Vite를 6.4.6으로 업데이트한 뒤 npm audit은 취약점 0건이다. 테스트는 인증과 API를 모의하므로 실제 Supabase 인증, 가입 차단과 실기기 검증을 대신하지 않는다. 기존 프로젝트의 로컬 Supabase와 포트가 겹쳐 이 프로젝트는 56320~56327 대역으로 변경했다.
 
-첫 커밋 `7efcf88`은 공개 저장소 `HellWorlding/DtSync`의 main에 푸시했다. `.claude/settings.json`에 Claude Code의 민감 파일 읽기 거부와 샌드박스 설정을 추가했다. 이 설정은 Claude의 해당 기능과 설정 로딩에 의존하며 Codex나 다른 프로그램의 접근을 막지 않는다. Codex의 현재 세션은 민감 파일에 대한 OS 수준 읽기 거부가 설정되어 있지 않으므로 별도 관리형 정책 및 무해한 테스트 파일을 이용한 검증이 필요하다. `.gitignore`는 Git 추적 방지일 뿐 읽기 차단이 아니다.
+후속 PR-01/04 수정: `apps/web/src/auth/session.ts`는 기기 이름 저장소를 읽지 못해도 빈 이름으로 시작한다. `apps/web/src/inbox/Inbox.tsx`는 목록 조회 오류와 전송 오류를 분리해 늦은 조회 응답이 전송 실패 안내를 지우지 않게 했다. 관련 회귀 테스트를 추가하여 macOS Playwright 모의 테스트 5개와 빌드가 통과했다. 실인증·실기기 결과는 아니다.
+
+첫 커밋 `7efcf88`은 공개 저장소 `HellWorlding/DtSync`의 main에 푸시했다. `.claude/settings.json`에 Claude Code의 민감 파일 읽기 거부와 샌드박스 설정을 추가했으나 실제 Claude 세션에서 차단 검증은 아직 하지 않았다. `.codex/config.toml`에 민감 파일 접근을 거부하는 `dtsync-safe` 프로필을 추가했다. macOS에서 `codex sandbox -P dtsync-safe`로 가짜 중첩 `.env`는 읽기 실패, 일반 파일은 읽기 성공을 확인했다. 현재 실행 중인 Codex 세션은 기존 workspace-write 설정으로 시작되어 이 프로필이 적용되지 않는다. 새 세션에서 프로필이 활성화됐는지 검증해야 한다. 상위 설정의 `sandbox_mode`나 앱 설정이 구형 샌드박스를 지정하면 프로필이 무시될 수 있다. 승인된 샌드박스 밖 실행이나 다른 앱에는 이 차단이 적용되지 않는다. `.gitignore`는 Git 추적 방지일 뿐 읽기 차단이 아니다.
 
 Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 비활성화한다. 아직 배포 연결은 없다.
 
