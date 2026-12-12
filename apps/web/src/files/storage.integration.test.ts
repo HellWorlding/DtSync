@@ -108,7 +108,7 @@ describe.skipIf(!enabled)('실제 Storage API (로컬 Supabase)', () => {
     const controller = new AbortController();
     let stoppedAt = 0;
     await expect(sendFile(transportFor(a, storage), pending, {
-      sourceLabel: null,
+      ...run(),
       signal: controller.signal,
       onProgress: (sent) => {
         if (sent >= TUS_THRESHOLD_BYTES && !controller.signal.aborted) {
