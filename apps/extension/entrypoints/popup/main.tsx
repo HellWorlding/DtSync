@@ -19,7 +19,9 @@ if (!config) {
     return [last && (last.ok ? last.message : `우클릭 전송 실패: ${last.message}`), shortcut]
       .filter((text): text is string => Boolean(text));
   };
+  const reminderArea = import.meta.env.VITE_REMINDERS_ENABLED === 'true' ? chrome.storage.local : undefined;
   root.render(<React.StrictMode><Popup client={client} clipboard={navigator.clipboard} webUrl={config.webUrl} loadNotices={loadNotices}
+    reminderArea={reminderArea}
     openConnect={() => {
       void chrome.tabs.create({ url: chrome.runtime.getURL('/connect.html') });
       window.close();

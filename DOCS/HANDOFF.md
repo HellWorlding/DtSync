@@ -120,6 +120,10 @@ Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 �
 
 지정한 Chrome 설치 한 곳에 울리는 알람의 서버 모델과 일정 계산을 추가했다. 마이그레이션 `20261212001700_reminders.sql`(설치 등록·알람·발생 건·완료/연기), `packages/shared/src/reminders/schedule.ts`, 경합 스크립트 `supabase/tests/race/reminder_act_race.sh`. 운영 DB 적용은 HK가 한다. 다음은 PR-21 알람 편집 화면이다.
 
+**2026-12-12 · PR-21 (GitHub PR #21, 브랜치 `pr/21-reminder-editor`, PR-20 위에 쌓음)**
+
+웹에서 알람을 만들고 고치고 지우며, 확장 팝업에서 그 Chrome을 알람 받는 곳으로 등록한다. 마이그레이션 `20261212001800_reminder_editor.sql`(`update_reminder`, `rename_reminder_target`, delivery 열), `packages/shared/src/reminders/api.ts`, 웹 `apps/web/src/reminders/`, 확장 `apps/extension/src/reminders/register.ts`. 웹·확장 모두 `VITE_REMINDERS_ENABLED=true`일 때만 보인다. 마지막으로 성공한 검증: pgTAP `reminder_editor.sql` 7/7·`reminders.sql` 7/7, 웹 vitest, 확장 vitest 31건. 운영 DB 적용과 플래그는 HK가 한다. 다음은 PR-22 알람 띄우기(확장이 일찍 울려 `NOT_DUE`를 받으면 그 시각에 다시 보냄)다.
+
 ## 재개 지점
 
 다음 구현 세션은 [PR-01 웹 세션](PRD/PR-01-web-session.md)의 기존 파일을 확인하고 비밀번호 인증을 완성한다. 첫 시연은 PR-04의 양방향 텍스트 왕복이고 개인 웹 MVP 검수는 PR-11이다. 첫 검수 데이터는 한글·들여쓰기·빈 줄을 포함한 가상 코드다. 같은 계정으로 로그인한 맥과 Windows에서 양방향 원문 복사가 성공하면 결과와 소요 시간을 기록한다. [PR별 기획서](PRD/README.md)
