@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -80,6 +81,35 @@ describe('Claude CLI 실행', () => {
       expect(alive(childPid)).toBe(false);
     } finally {
       try { if (childPid) process.kill(childPid, 'SIGKILL'); } catch { /* 이미 끝남 */ }
+    }
+  });
+
+  it('실행한 에이전트 프로세스가 결과를 받고 할 일이 없어도 유예 뒤 SIGKILL까지 보내고 끝난다', async () => {
+    const record = join(dir, 'record.json');
+    const source = fileURLToPath(new URL('../src/providers/claude.ts', import.meta.url));
+    const script = `
+      const { runClaude } = await import(${JSON.stringify(source)});
+      const result = await runClaude({
+        cliPath: process.execPath, prefixArgs: [${JSON.stringify(FAKE)}], cwd: ${JSON.stringify(dir)},
+        prompt: '가짜 프롬프트', sessionId: null, signal: new AbortController().signal,
+        timeoutMs: 400, killGraceMs: 400,
+        env: { PATH: process.env.PATH, HOME: ${JSON.stringify(dir)}, CLAUDE_FAKE_MODE: 'orphan', CLAUDE_FAKE_RECORD: ${JSON.stringify(record)} },
+      });
+      process.stdout.write(result.kind);
+    `;
+    const agent = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    agent.stdout.setEncoding('utf8').on('data', chunk => { out += chunk; });
+    let childPid = 0;
+    try {
+      await new Promise<void>(resolve => agent.on('close', () => resolve()));
+      expect(out).toBe('timeout');
+      childPid = Number(await readFile(`${record}.child`, 'utf8'));
+      expect(childPid).toBeGreaterThan(0);
+      expect(alive(childPid)).toBe(false);
+    } finally {
+      try { if (childPid) process.kill(childPid, 'SIGKILL'); } catch { /* 이미 끝남 */ }
+      try { agent.kill('SIGKILL'); } catch { /* 이미 끝남 */ }
     }
   });
 

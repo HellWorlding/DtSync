@@ -121,8 +121,21 @@ export function runClaude(run: CliRun): Promise<CliResult> {
       const signalGroup = (signal: NodeJS.Signals) => {
         try { if (child.pid) process.kill(-child.pid, signal); } catch { /* 이미 끝남 */ }
       };
+      const groupAlive = () => {
+        try { if (child.pid) process.kill(-child.pid, 0); return true; } catch { return false; }
+      };
       signalGroup('SIGTERM');
-      setTimeout(() => signalGroup('SIGKILL'), run.killGraceMs ?? 5000).unref();
+      // SIGKILL 타이머는 unref하지 않는다. 에이전트가 할 일을 마쳐도 SIGTERM을 무시한 자손을 끌 때까지
+      // 이벤트 루프를 붙잡아 둔다. 그룹이 먼저 사라지면 감시(unref)가 두 타이머를 일찍 지운다.
+      const watch = setInterval(() => {
+        if (groupAlive()) return;
+        clearInterval(watch);
+        clearTimeout(kill);
+      }, 100).unref();
+      const kill = setTimeout(() => {
+        clearInterval(watch);
+        signalGroup('SIGKILL');
+      }, run.killGraceMs ?? 5000);
     };
     const timer = setTimeout(() => stop('timeout'), run.timeoutMs);
     const onAbort = () => stop('aborted');
@@ -131,8 +144,8 @@ export function runClaude(run: CliRun): Promise<CliResult> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      // killTimer는 지우지 않는다. 부모 CLI가 먼저 끝나도 SIGTERM을 무시한 자손이 남아 있을 수 있어
-      // 유예가 지나면 그룹 전체에 SIGKILL을 보낸다(그룹이 이미 없으면 아무 일도 없다).
+      // SIGKILL 타이머는 지우지 않는다. 부모 CLI가 먼저 끝나도 SIGTERM을 무시한 자손이 남아 있을 수 있어
+      // 그룹이 사라지거나 유예가 지나 그룹 전체에 SIGKILL을 보낼 때까지 둔다.
       run.signal.removeEventListener('abort', onAbort);
       resolve(result);
     };
