@@ -36,7 +36,11 @@ export function useFileInput() {
     return () => URL.revokeObjectURL(objectUrl);
   }, [pending]);
 
-  function choose(files: File[]) {
+  /**
+   * 고른 파일을 보낼 준비를 한다. 원래 이름은 그대로 지키고, 붙여넣은 스크린샷(fromClipboard)만
+   * 이름이 비거나 브라우저 기본값 image.png로 겹치므로 시각을 붙인 이름으로 바꾼다.
+   */
+  function choose(files: File[], options: { fromClipboard?: boolean } = {}) {
     if (files.length === 0) return;
     if (files.length > 1) {
       setPending(null);
@@ -50,10 +54,10 @@ export function useFileInput() {
       return;
     }
     setProblem('');
-    // 붙여넣은 스크린샷은 이름이 비거나 image.png로 겹치므로 시각을 붙인다.
-    const named = file.name && file.name !== 'image.png'
-      ? file
-      : new File([file], `스크린샷 ${new Date().toISOString().replace(/[:.]/g, '-')}.png`, { type: file.type || 'image/png' });
+    const needsName = !file.name || (options.fromClipboard && file.name === 'image.png');
+    const named = needsName
+      ? new File([file], `스크린샷 ${new Date().toISOString().replace(/[:.]/g, '-')}.png`, { type: file.type || 'image/png' })
+      : file;
     setPending(createPendingFile(named));
   }
 

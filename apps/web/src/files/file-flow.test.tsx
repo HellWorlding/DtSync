@@ -182,4 +182,20 @@ describe('파일 보내기와 내려받기', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(world.files.every(file => !file.ready)).toBe(true);
   });
+  it('끌어 놓거나 고른 image.png는 원래 이름을 지키고, 다음 전송을 시작하면 지난 저장 알림을 지운다', async () => {
+    const world = fakeWorld();
+    render(<Inbox client={world.client} sourceLabel={null} transport={world.transport} />);
+    fireEvent.drop(screen.getByTestId('file-drop'), { dataTransfer: { files: [new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' })] } });
+    expect(screen.getByText('image.png')).toBeTruthy();
+    fireEvent.click(sendFileButton());
+    await screen.findByText('저장했습니다.');
+    expect(world.begins[0].name).toBe('image.png');
+
+    world.failures.upload = 1;
+    fireEvent.change(screen.getByLabelText('파일 선택'), { target: { files: [zip()] } });
+    expect(screen.queryByText('저장했습니다.')).toBeNull();
+    fireEvent.click(sendFileButton());
+    await screen.findByText('요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.');
+    expect(screen.queryByText('저장했습니다.')).toBeNull();
+  });
 });
