@@ -2,6 +2,48 @@
 
 **현재 상태 · PR-01 부분 착수 · 인증 구현과 검증 미완료**
 
+**2026-12-12 · PR-01 코드 보강 (GitHub PR #1, 브랜치 `pr/01-web-session`)**
+
+로그인 화면을 `apps/web/src/auth/SignIn.tsx`, 기기 이름을 `apps/web/src/auth/DeviceName.tsx`로 분리했다. `session.ts`의 `signOutHere`는 실시간 구독을 모두 끊은 뒤 이 기기 세션만 지운다. 기기 이름은 앞뒤 공백 제거·80자 제한이며 빈 이름은 저장소에서 지운다. `apps/web/vite.config.ts`는 `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` 외의 `VITE_SUPABASE_*` 변수가 있으면 빌드를 멈춘다. 단위 테스트 `apps/web/src/auth/session.test.ts`(vitest 6건)와 GitHub Actions `web` 워크플로(빌드·단위·Playwright 모의 테스트)를 추가했다. 클라우드 세션에서는 빌드와 단위 테스트만 직접 통과시켰고 Playwright는 CI 결과로 확인한다. 관리자 생성 테스트 계정으로 실제 로그인, 공개 가입 차단, 실기기(맥·Windows·아이폰 Safari·시크릿 창) 확인은 남아 있다.
+
+**2026-12-12 · PR-02 (GitHub PR #2, 브랜치 `pr/02-text-write`, PR-01 위에 쌓음)**
+
+`supabase/tests/send_text.sql`, `inbox_reads.sql`을 pgTAP 형식(`plan`·`pass`·`finish`)으로 바꿨다. 실패 검사는 예외로 중단되어 계획 개수를 채우지 못하므로 `supabase test db`가 실패로 보고한다. 직접 UPDATE로 본문·revision을 바꾸는 시도의 거절도 추가했다. GitHub Actions `db` 워크플로가 로컬 Supabase DB에 마이그레이션 4개를 적용하고 두 파일을 실행해 통과했다(Files=2, Tests=4). 클라우드 세션의 임시 PostgreSQL 16(인증 스키마 흉내)에서 기존 사용자 revision 0 백필, 두 연결 동시 요청의 같은 id·revision 1, 같은 키 다른 본문의 REQUEST_CONFLICT를 확인했다. 128 KiB 경계를 1바이트 줄인 변형 마이그레이션에서는 테스트가 BODY_TOO_LARGE로 실패하는 것도 확인했다.
+
+**2026-12-12 · PR-03 (GitHub PR #3, 브랜치 `pr/03-inbox-read-delete`, PR-02 위에 쌓음)**
+
+send_text의 비인증 오류 코드를 `AUTH_REQUIRED`에서 다른 RPC와 같은 `UNAUTHENTICATED`로 맞췄다. `packages/shared/src/inbox/types.ts`가 목록·상세·전송 결과와 전체 오류 코드를 갖고 `text.ts`는 이를 가져다 쓴다. 파일 항목처럼 본문이 없는 상세는 복사하지 않는다. `inbox_reads.sql`에 삭제 후 같은 요청 키 재전송(되살아나지 않음, revision 불변), limit 0·101과 잘못된 커서 거절, 비인증 목록·상세·삭제 거절을 추가했다(plan 3).
+
+**2026-12-12 · PR-04 (GitHub PR #4, 브랜치 `pr/04-text-roundtrip`, PR-03 위에 쌓음)**
+
+**2026-12-12 · PR-05 (GitHub PR #5, 브랜치 `pr/05-file-contract`, PR-04 위에 쌓음)**
+
+파일 예약·확정 계약을 추가했다. 마이그레이션 `20261212000500_file_items.sql`(파일 열과 텍스트·파일 배타 제약, 조회·삭제 RPC의 파일 처리), `20261212000600_file_upload.sql`(begin_file·finish_file), `20261212000700_storage_policies.sql`(비공개 `inbox-files` 버킷 20 MiB, pending 예약 경로 생성·ready 읽기 정책, 갱신·삭제 정책 없음). pgTAP `supabase/tests/file_access.sql` 6건은 가상 사용자 A/B로 잘못된 경로·다른 계정·다른 소유자·덮어쓰기·20 MiB 초과·크기 불일치·업로드 전 확정·중복 확정·삭제 직후 읽기를 검사한다. Storage 업로드는 SQL에서 storage.objects 행 삽입으로 흉내 냈으므로, 실제 Storage API로 A/B 업로드·다운로드를 직접 요청한 결과는 리뷰 증거로 남겨야 한다. 클라이언트 업로드·다운로드는 PR-06, 만료·삭제 객체 정리는 PR-08에서 한다.
+
+**2026-12-12 · PR-06 (GitHub PR #6, 브랜치 `pr/06-file-transport`, PR-05 위에 쌓음)**
+
+`packages/shared/src/inbox/files.ts`(예약·확정·인증 다운로드), `apps/web/src/files/upload.ts`(6 MiB까지 HTTP, 넘으면 TUS, 업로드를 시작한 재시도는 finish_file로 먼저 확인, 409는 이미 올라간 것으로 보고 확정, 계정별 전송 묶음을 닫으면 진행 중 요청과 콜백 폐기), `resumable.ts`(tus-js-client 4.3.1, 지문을 객체 키로 고정, 요청마다 새 토큰). 단위 테스트 `upload.test.ts` 9건. `storage.integration.test.ts`는 CI `storage-integration` 작업에서 `supabase start`로 띄운 로컬 Supabase의 실제 Storage API에 가상 사용자 A/B로 요청한다(작은 파일 HTTP, 20 MiB TUS 중단·재개, SHA-256 비교, 다른 계정·잘못된 경로·덮어쓰기·upsert·크기 불일치·상한 초과·삭제 후 읽기 거절). 화면 연결은 PR-07이다.
+
+**2026-12-12 · PR-07 (GitHub PR #7, 브랜치 `pr/07-file-ui`, PR-06 위에 쌓음)**
+
+인박스 화면에 파일 보내기와 내려받기를 붙였다. `apps/web/src/files/useFileInput.ts`(파일 하나만, 20 MiB 사전 검사, 붙여넣은 `image.png`는 시각 이름으로 바꿈, 이미지 미리보기), `FileComposer.tsx`(끌어 놓기·선택·진행률·다시 전송·취소), `useFileTransfer.ts`(전송 묶음을 화면 수명에 묶어 로그아웃·계정 전환 때 폐기, 내려받기는 get_item → 인증 다운로드 → 원래 이름으로 저장), `inbox/FileActions.tsx`, `InboxList.tsx`(파일 행 크기 표시). 붙여넣기는 파일이 있을 때만 가로채고 텍스트는 기존 입력으로 간다. 저장됨 알림은 finish_file의 ready 뒤에만 뜬다. `file-flow.test.tsx` 5건. 맥·Windows 양방향으로 스크린샷 붙여넣기와 한글·공백 이름 ZIP을 보내 받은 이름과 해시를 확인하는 일은 남아 있다.
+
+**2026-12-12 · PR-08 (GitHub PR #8, 브랜치 `pr/08-file-cleanup`, PR-07 위에 쌓음)**
+
+만료 업로드와 삭제 파일 정리를 추가했다. `20261212000800_cleanup.sql`은 정리 열(deleted_at, object_removed_at, 시도 횟수·다음 시각·오류)과 service_role 전용 함수 6개를 둔다: 24시간 지난 pending 만료(`for update skip locked`로 확정 중인 행은 건너뜀), 삭제 파일 배치 선점(10분 임대, 실패 시 간격을 늘려 최대 1일), 객체가 실제로 사라진 키만 완료 기록, 실패 기록, 행 없거나 정리 끝난 객체를 1시간 유예 뒤 고아로 대조(진행 위치 `private.cleanup_cursor`), 7일 지난 표식 중 정리 끝난 것만 삭제. `20261212000900_schedule_cleanup.sql`은 pg_cron으로 매시간 17분에 Edge Function `cleanup-storage`를 부른다. 주소와 호출 비밀은 Vault(`dtsync_project_url`, `dtsync_cleanup_secret`)에서 읽고 없으면 아무것도 하지 않는다. 함수는 Bearer 비밀을 상수 시간으로 비교하고 결과 수만 돌려준다.
+
+검증: pgTAP `cleanup.sql` 6건(로컬 Postgres 16 흉내 환경 통과, 유예 무시·저장소 확인 생략 변이를 잡음), `cleanup_schedule.sql` 3건(CI에서만), `cleanup.test.ts` 4건, `race/cleanup_race.sh` 두 연결 경합 검사(로컬 통과, SKIP LOCKED 제거·finish_file 잠금 제거 변이를 잡음, CI storage-integration에서도 실행). 운영에서 켜려면 소유자가 Vault 비밀 두 개와 함수 비밀 `CLEANUP_SECRET`(같은 값)을 넣고 함수를 배포해야 한다. 배포와 비밀 설정은 하지 않았다.
+
+**2026-12-12 · PR-09 (GitHub PR #9, 브랜치 `pr/09-live-inbox`, PR-08 위에 쌓음)**
+
+열린 다른 기기 화면에 실시간 반영을 붙였다. `20261212001000_publish_versions.sql`은 `inbox_versions`만 `supabase_realtime`으로 내보낸다(본문 있는 items는 제외, 구독자는 자기 행 정책을 거침). `apps/web/src/inbox/live.ts`의 `startLiveInbox`는 구독이 성립하면 한 번 다시 읽고, revision 신호마다 다시 읽고, 연결을 잃으면 보이는 동안 15초마다 읽고, 포커스·온라인 복귀 때 읽는다. 화면이 사라지면 구독·타이머·리스너를 모두 정리한다. `useInbox.signal`은 이미 반영했거나 읽는 중인 revision 신호를 건너뛰고, 겹친 조회는 마지막에 시작한 응답만 반영하며 반영한 것보다 오래된 목록은 버린다. 테스트: `live-inbox.test.tsx` 7건(변이 5종을 모두 잡음), `live_publication.sql`, CI에서 실제 Realtime으로 같은 계정 두 클라이언트·다른 계정 차단을 확인하는 `realtime.integration.test.ts`. 실기기 맥·Windows 확인은 남아 있다.
+
+**2026-12-12 · PR-10 (GitHub PR #10, 브랜치 `pr/10-inbox-search`, PR-09 위에 쌓음)**
+
+검색과 더 보기를 붙였다. `InboxSearch.tsx`는 입력을 멈추고 250ms 뒤(한글 조합 중에는 조합이 끝난 뒤) 검색한다. `useInbox`는 검색어마다 첫 쪽부터 읽고 `next_cursor`로 다음 쪽을 붙인다. 붙이기 전에 첫 쪽을 다시 읽기 시작했으면(검색 변경·새 revision) 버리고, 응답 revision이 화면보다 새로우면 붙이지 않고 첫 쪽부터 다시 읽는다. 서버 검색은 PR-03·05의 `strpos` 그대로이며 `%`, `_`, 역슬래시를 문자 그대로 찾는다. 테스트: `search-flow.test.tsx` 6건, `supabase/tests/search.sql` 3건(LIKE로 바꾸는 변이를 잡음). 실제 브라우저에서 재연결과 검색 변경이 겹치는 경우는 확인하지 않았다.
+
+`apps/web/src/inbox/Inbox.tsx`를 `useInbox.ts`(초안·요청 키·전송 중·재시도·새로고침·복사·삭제), `TextComposer.tsx`, `InboxList.tsx`, `TextActions.tsx`로 나눴다. 동작은 바꾸지 않았다. `text-flow.test.tsx`(vitest + jsdom + Testing Library 5건)가 실패 후 초안 유지와 같은 요청 키 재시도, 수정 후 새 요청, 전송 중 중복 제출 1회, 클립보드 거절 시 선택용 원문, 계정 변경 시 초안 삭제를 확인한다. 요청 키 재사용이나 중복 제출 방지를 일부러 지우면 해당 테스트가 실패하는 것도 확인했다. 맥 → Windows → 맥 실기기 왕복과 소요 시간 기록은 남아 있다.
+
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.
 
 PR-02~04는 아직 완료가 아니다. 로컬 Supabase 빈 DB에 마이그레이션 4개를 적용하고 `supabase/tests/`의 두 SQL 파일을 `psql -v ON_ERROR_STOP=1`로 각각 실행해 통과했다. 가상 계정의 원문·크기 경계·재시도·검색·페이지 이동·계정 격리·삭제를 확인했다. 실제 인증과 두 기기 왕복은 미검증이다. `supabase test db`는 두 파일이 TAP 계획을 출력하지 않아 실패한다. TAP 형식으로 전환하거나 직접 psql 실행 방법을 명시해야 한다.
