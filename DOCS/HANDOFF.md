@@ -34,6 +34,10 @@ send_text의 비인증 오류 코드를 `AUTH_REQUIRED`에서 다른 RPC와 같�
 
 검증: pgTAP `cleanup.sql` 6건(로컬 Postgres 16 흉내 환경 통과, 유예 무시·저장소 확인 생략 변이를 잡음), `cleanup_schedule.sql` 3건(CI에서만), `cleanup.test.ts` 4건, `race/cleanup_race.sh` 두 연결 경합 검사(로컬 통과, SKIP LOCKED 제거·finish_file 잠금 제거 변이를 잡음, CI storage-integration에서도 실행). 운영에서 켜려면 소유자가 Vault 비밀 두 개와 함수 비밀 `CLEANUP_SECRET`(같은 값)을 넣고 함수를 배포해야 한다. 배포와 비밀 설정은 하지 않았다.
 
+**2026-12-12 · PR-09 (GitHub PR #9, 브랜치 `pr/09-live-inbox`, PR-08 위에 쌓음)**
+
+열린 다른 기기 화면에 실시간 반영을 붙였다. `20261212001000_publish_versions.sql`은 `inbox_versions`만 `supabase_realtime`으로 내보낸다(본문 있는 items는 제외, 구독자는 자기 행 정책을 거침). `apps/web/src/inbox/live.ts`의 `startLiveInbox`는 구독이 성립하면 한 번 다시 읽고, revision 신호마다 다시 읽고, 연결을 잃으면 보이는 동안 15초마다 읽고, 포커스·온라인 복귀 때 읽는다. 화면이 사라지면 구독·타이머·리스너를 모두 정리한다. `useInbox.signal`은 이미 반영했거나 읽는 중인 revision 신호를 건너뛰고, 겹친 조회는 마지막에 시작한 응답만 반영하며 반영한 것보다 오래된 목록은 버린다. 테스트: `live-inbox.test.tsx` 7건(변이 5종을 모두 잡음), `live_publication.sql`, CI에서 실제 Realtime으로 같은 계정 두 클라이언트·다른 계정 차단을 확인하는 `realtime.integration.test.ts`. 실기기 맥·Windows 확인은 남아 있다.
+
 `apps/web/src/inbox/Inbox.tsx`를 `useInbox.ts`(초안·요청 키·전송 중·재시도·새로고침·복사·삭제), `TextComposer.tsx`, `InboxList.tsx`, `TextActions.tsx`로 나눴다. 동작은 바꾸지 않았다. `text-flow.test.tsx`(vitest + jsdom + Testing Library 5건)가 실패 후 초안 유지와 같은 요청 키 재시도, 수정 후 새 요청, 전송 중 중복 제출 1회, 클립보드 거절 시 선택용 원문, 계정 변경 시 초안 삭제를 확인한다. 요청 키 재사용이나 중복 제출 방지를 일부러 지우면 해당 테스트가 실패하는 것도 확인했다. 맥 → Windows → 맥 실기기 왕복과 소요 시간 기록은 남아 있다.
 
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.

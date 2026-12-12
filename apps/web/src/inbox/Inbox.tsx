@@ -1,4 +1,4 @@
-import { useMemo, type ClipboardEvent } from 'react';
+import { useEffect, useMemo, type ClipboardEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { useInbox } from './useInbox';
 import { TextComposer } from './TextComposer';
@@ -7,15 +7,22 @@ import { FileComposer } from '../files/FileComposer';
 import { filesFromClipboard, useFileInput } from '../files/useFileInput';
 import { useFileTransfer } from '../files/useFileTransfer';
 import { createSupabaseTransport, type FileTransport } from '../files/upload';
+import { startLiveInbox, type LiveEnvironment, type LiveSource } from './live';
 import './inbox.css';
 
-export function Inbox({ client, sourceLabel, transport }: {
+export function Inbox({ client, sourceLabel, transport, live, liveEnvironment }: {
   client: SupabaseClient;
   sourceLabel: string | null;
   /** 테스트에서 가짜 전송을 넣는다. 없으면 Supabase Storage를 쓴다. */
   transport?: FileTransport;
+  /** 다른 기기의 변경 신호. 없으면 새로고침 버튼으로만 다시 읽는다. */
+  live?: LiveSource;
+  liveEnvironment?: LiveEnvironment;
 }) {
   const inbox = useInbox(client, sourceLabel);
+  const { signal } = inbox;
+  // 화면이 사라지면(로그아웃·계정 전환) 구독과 폴링을 함께 멈춘다.
+  useEffect(() => live ? startLiveInbox(live, signal, liveEnvironment) : undefined, [live, signal, liveEnvironment]);
   const fileTransport = useMemo(() => transport ?? createSupabaseTransport(client, {
     url: import.meta.env.VITE_SUPABASE_URL ?? '',
     apiKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '',
