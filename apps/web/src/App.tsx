@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { getDeviceName, signOutHere, supabase } from './auth/session';
 import { SignIn } from './auth/SignIn';
 import { DeviceName } from './auth/DeviceName';
 import { Inbox } from './inbox/Inbox';
+import { supabaseLiveSource } from './inbox/live';
 
 function Account({ client, session }: { client: SupabaseClient; session: Session }) {
   const [sourceLabel, setSourceLabel] = useState(() => getDeviceName(session.user.id));
   const [error, setError] = useState('');
+  const live = useMemo(() => supabaseLiveSource(client, session.user.id), [client, session.user.id]);
 
   async function signOut() {
     setError('');
@@ -25,7 +27,7 @@ function Account({ client, session }: { client: SupabaseClient; session: Session
     <DeviceName userId={session.user.id} onSaved={setSourceLabel} />
     {error && <p role="alert" className="error">{error}</p>}
     <button className="secondary" type="button" onClick={signOut}>로그아웃</button>
-  </section><Inbox client={client} sourceLabel={sourceLabel || null} /></>;
+  </section><Inbox client={client} sourceLabel={sourceLabel || null} live={live} /></>;
 }
 
 export default function App() {

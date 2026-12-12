@@ -24,21 +24,42 @@ export function useInbox(client: SupabaseClient, sourceLabel: string | null) {
   const loadSequence = useRef(0);
   const mounted = useRef(true);
 
+  // 화면에 반영한 목록의 revision, 그리고 이미 다시 읽기를 시작한 가장 높은 revision.
+  const appliedRevision = useRef(-1);
+  const requestedRevision = useRef(-1);
+
   const refresh = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setLoading(true);
     try {
       const page = await listItems(client);
-      if (mounted.current && sequence === loadSequence.current) {
+      // 겹친 조회는 마지막에 시작한 것만 반영하고, 이미 반영한 것보다 오래된 목록은 버린다.
+      if (mounted.current && sequence === loadSequence.current && page.revision >= appliedRevision.current) {
+        appliedRevision.current = page.revision;
         setItems(page.items);
         setLoadError('');
       }
     } catch (reason) {
-      if (mounted.current && sequence === loadSequence.current) setLoadError(describeError(reason));
+      if (mounted.current && sequence === loadSequence.current) {
+        requestedRevision.current = appliedRevision.current;
+        setLoadError(describeError(reason));
+      }
     } finally {
       if (mounted.current && sequence === loadSequence.current) setLoading(false);
     }
   }, [client]);
+
+  /**
+   * 실시간 신호·폴링·포커스 때 부른다. 이미 반영했거나 읽는 중인 revision의 신호(중복·늦게 온 신호)는 건너뛴다.
+   * revision을 모르면(null) 항상 다시 읽는다.
+   */
+  const signal = useCallback((revision: number | null) => {
+    if (revision !== null) {
+      if (revision <= Math.max(appliedRevision.current, requestedRevision.current)) return;
+      requestedRevision.current = revision;
+    }
+    void refresh();
+  }, [refresh]);
 
   useEffect(() => {
     mounted.current = true;
@@ -125,5 +146,5 @@ export function useInbox(client: SupabaseClient, sourceLabel: string | null) {
     setNotice('');
   }
 
-  return { draft, setDraft, send, sending, items, loading, refresh, error, loadError, notice, announce, clearNotice, fallback, copy, remove };
+  return { draft, setDraft, send, sending, items, loading, refresh, signal, error, loadError, notice, announce, clearNotice, fallback, copy, remove };
 }
