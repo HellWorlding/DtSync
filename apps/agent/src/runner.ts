@@ -102,6 +102,8 @@ export async function runOnce(deps: RunnerDeps, options: RunOptions = {}): Promi
     return 'failed';
   }
 
+  // 서버는 요청을 처리한 시각부터 임대를 센다. 응답이 늦게 와도 넘치지 않게 보내기 직전 시각을 임대 시작으로 잡는다.
+  const startSentAt = deps.clock.now();
   try {
     await api.startJob(deviceId, creds.secret, job.attempt_id, leaseSeconds);
   } catch (error) {
@@ -111,6 +113,11 @@ export async function runOnce(deps: RunnerDeps, options: RunOptions = {}): Promi
     }
     throw error;
   }
+  if (deps.clock.now() >= startSentAt + leaseSeconds * 1000) {
+    // 시작 응답이 임대 시간보다 늦게 왔다. 서버는 이미 이 시도를 끝난 것으로 볼 수 있으니 CLI를 띄우지 않는다.
+    deps.log(`작업 ${job.job_id}: 시작 응답이 늦어 임대가 끝났습니다. 실행하지 않았으니 웹에서 확인 후 재개하세요.`);
+    return 'lost';
+  }
   await runningMarker.write(deps.home, { job_id: job.job_id, attempt_id: job.attempt_id, started_at: new Date(deps.clock.now()).toISOString() });
   deps.log(`작업 ${job.job_id}: 실행 시작`);
 
@@ -118,7 +125,7 @@ export async function runOnce(deps: RunnerDeps, options: RunOptions = {}): Promi
   let leaseEnd: LeaseEnd = null;
   const lease = keepLease({
     api, deviceId, secret: creds.secret, attemptId: job.attempt_id, leaseSeconds,
-    startedAt: deps.clock.now(), clock: deps.clock,
+    startedAt: startSentAt, clock: deps.clock,
     onEnd(reason) { leaseEnd = reason; abort.abort(); },
   });
   const onStop = () => abort.abort();
