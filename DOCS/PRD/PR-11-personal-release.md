@@ -2,7 +2,7 @@
 
 | 상위 작업 | 선행 PR | 예상 변경량 | 상태 |
 |---|---|---:|---|
-| T5 | [PR-07](PR-07-file-ui.md), [PR-08](PR-08-file-cleanup.md), [PR-10](PR-10-inbox-search.md) | 약 210줄 | 계획 |
+| T5 | [PR-07](PR-07-file-ui.md), [PR-08](PR-08-file-cleanup.md), [PR-10](PR-10-inbox-search.md) | 약 210줄 | 초안 PR 열림 · 구현 예정 |
 
 ## 사용자에게 생기는 변화
 
