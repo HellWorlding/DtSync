@@ -20,6 +20,10 @@ send_text의 비인증 오류 코드를 `AUTH_REQUIRED`에서 다른 RPC와 같�
 
 파일 예약·확정 계약을 추가했다. 마이그레이션 `20261212000500_file_items.sql`(파일 열과 텍스트·파일 배타 제약, 조회·삭제 RPC의 파일 처리), `20261212000600_file_upload.sql`(begin_file·finish_file), `20261212000700_storage_policies.sql`(비공개 `inbox-files` 버킷 20 MiB, pending 예약 경로 생성·ready 읽기 정책, 갱신·삭제 정책 없음). pgTAP `supabase/tests/file_access.sql` 6건은 가상 사용자 A/B로 잘못된 경로·다른 계정·다른 소유자·덮어쓰기·20 MiB 초과·크기 불일치·업로드 전 확정·중복 확정·삭제 직후 읽기를 검사한다. Storage 업로드는 SQL에서 storage.objects 행 삽입으로 흉내 냈으므로, 실제 Storage API로 A/B 업로드·다운로드를 직접 요청한 결과는 리뷰 증거로 남겨야 한다. 클라이언트 업로드·다운로드는 PR-06, 만료·삭제 객체 정리는 PR-08에서 한다.
 
+**2026-12-12 · PR-06 (GitHub PR #6, 브랜치 `pr/06-file-transport`, PR-05 위에 쌓음)**
+
+`packages/shared/src/inbox/files.ts`(예약·확정·인증 다운로드), `apps/web/src/files/upload.ts`(6 MiB까지 HTTP, 넘으면 TUS, 업로드를 시작한 재시도는 finish_file로 먼저 확인, 409는 이미 올라간 것으로 보고 확정, 계정별 전송 묶음을 닫으면 진행 중 요청과 콜백 폐기), `resumable.ts`(tus-js-client 4.3.1, 지문을 객체 키로 고정, 요청마다 새 토큰). 단위 테스트 `upload.test.ts` 9건. `storage.integration.test.ts`는 CI `storage-integration` 작업에서 `supabase start`로 띄운 로컬 Supabase의 실제 Storage API에 가상 사용자 A/B로 요청한다(작은 파일 HTTP, 20 MiB TUS 중단·재개, SHA-256 비교, 다른 계정·잘못된 경로·덮어쓰기·upsert·크기 불일치·상한 초과·삭제 후 읽기 거절). 화면 연결은 PR-07이다.
+
 `apps/web/src/inbox/Inbox.tsx`를 `useInbox.ts`(초안·요청 키·전송 중·재시도·새로고침·복사·삭제), `TextComposer.tsx`, `InboxList.tsx`, `TextActions.tsx`로 나눴다. 동작은 바꾸지 않았다. `text-flow.test.tsx`(vitest + jsdom + Testing Library 5건)가 실패 후 초안 유지와 같은 요청 키 재시도, 수정 후 새 요청, 전송 중 중복 제출 1회, 클립보드 거절 시 선택용 원문, 계정 변경 시 초안 삭제를 확인한다. 요청 키 재사용이나 중복 제출 방지를 일부러 지우면 해당 테스트가 실패하는 것도 확인했다. 맥 → Windows → 맥 실기기 왕복과 소요 시간 기록은 남아 있다.
 
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.
