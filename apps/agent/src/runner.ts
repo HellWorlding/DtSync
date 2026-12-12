@@ -177,5 +177,5 @@ export async function runLoop(deps: RunnerDeps, options: RunOptions & { pollMs?:
       // 할 일이 없으면 잠시 쉰다. 끊겼던 동안의 queued 작업은 다음 claim에서 받는다.
       if (outcome === 'idle' || outcome === 'skipped') await deps.clock.wait(options.pollMs ?? 30_000, options.stop);
     }
-  }, { waitMs: 0, staleMs: Number.POSITIVE_INFINITY }, () => new RunnerBusyError());
+  }, { waitMs: 0 }, () => new RunnerBusyError());
 }
