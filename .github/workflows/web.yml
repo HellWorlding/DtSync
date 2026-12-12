@@ -1,0 +1,37 @@
+name: web
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    # Playwright 1.57은 ubuntu 26.04용 브라우저를 지원하지 않는다.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:unit --workspace @dtsync/web
+      # 확장은 가상 주소·공개 키 자리값으로 빌드해 권한과 번들만 확인한다.
+      - run: npm run test --workspace @dtsync/extension
+      - run: npm run build --workspace @dtsync/extension
+        env:
+          VITE_SUPABASE_URL: https://ci.supabase.example.test
+          VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+          VITE_DTSYNC_WEB_URL: https://ci-web.example.test
+      - run: node apps/extension/scripts/check-manifest.mjs
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      # 인증과 API는 모의 응답이다. 실제 Supabase·실기기 검증을 대신하지 않는다.
+      - run: npx playwright test
+        working-directory: apps/web
