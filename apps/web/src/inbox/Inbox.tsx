@@ -9,9 +9,10 @@ import { filesFromClipboard, useFileInput } from '../files/useFileInput';
 import { useFileTransfer } from '../files/useFileTransfer';
 import { createSupabaseTransport, type FileTransport } from '../files/upload';
 import { startLiveInbox, type LiveEnvironment, type LiveSource } from './live';
+import { createSummaryApi, type SummaryApi } from '../../../../packages/shared/src/inbox/summary';
 import './inbox.css';
 
-export function Inbox({ client, sourceLabel, transport, live, liveEnvironment }: {
+export function Inbox({ client, sourceLabel, transport, live, liveEnvironment, summary }: {
   client: SupabaseClient;
   sourceLabel: string | null;
   /** 테스트에서 가짜 전송을 넣는다. 없으면 Supabase Storage를 쓴다. */
@@ -19,8 +20,12 @@ export function Inbox({ client, sourceLabel, transport, live, liveEnvironment }:
   /** 다른 기기의 변경 신호. 없으면 새로고침 버튼으로만 다시 읽는다. */
   live?: LiveSource;
   liveEnvironment?: LiveEnvironment;
+  /** 설명 요청 기능. 넘기지 않으면 VITE_SUMMARY_ENABLED가 'true'일 때만 켠다(처리기는 PR-15). */
+  summary?: SummaryApi | null;
 }) {
   const inbox = useInbox(client, sourceLabel);
+  const summaryApi = useMemo(() => summary !== undefined ? summary
+    : import.meta.env.VITE_SUMMARY_ENABLED === 'true' ? createSummaryApi(client) : null, [client, summary]);
   const { signal } = inbox;
   // 화면이 사라지면(로그아웃·계정 전환) 구독과 폴링을 함께 멈춘다.
   useEffect(() => live ? startLiveInbox(live, signal, liveEnvironment) : undefined, [live, signal, liveEnvironment]);
@@ -71,6 +76,6 @@ export function Inbox({ client, sourceLabel, transport, live, liveEnvironment }:
     <InboxSearch onSearch={inbox.search} />
     <InboxList items={inbox.items} loading={inbox.loading} fallback={inbox.fallback} downloading={files.downloading}
       query={inbox.query} hasMore={inbox.nextCursor !== null} loadingMore={inbox.loadingMore} onMore={() => void inbox.loadMore()}
-      onCopy={id => void inbox.copy(id)} onDelete={id => void inbox.remove(id)} onDownload={id => void files.download(id)} />
+      onCopy={id => void inbox.copy(id)} onDelete={id => void inbox.remove(id)} onDownload={id => void files.download(id)} summary={summaryApi} />
   </section>;
 }

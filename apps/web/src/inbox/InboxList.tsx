@@ -1,10 +1,12 @@
 import type { InboxItem } from '../../../../packages/shared/src/inbox/text';
 import { TextActions } from './TextActions';
 import { FileActions } from './FileActions';
+import { SummaryAction } from './SummaryAction';
+import type { SummaryApi } from '../../../../packages/shared/src/inbox/summary';
 import { formatBytes } from '../files/useFileInput';
 
 export function InboxList({ items, loading, fallback, downloading = null, query = '', hasMore = false, loadingMore = false,
-  onCopy, onDelete, onDownload = () => {}, onMore = () => {} }: {
+  summary = null, onCopy, onDelete, onDownload = () => {}, onMore = () => {} }: {
   items: InboxItem[];
   loading: boolean;
   /** 지금 검색어. 비어 있으면 전체 목록이다. */
@@ -14,6 +16,8 @@ export function InboxList({ items, loading, fallback, downloading = null, query 
   onMore?: () => void;
   fallback: { id: string; body: string } | null;
   downloading?: string | null;
+  /** 설명 요청 기능. 처리기(PR-15)가 붙기 전에는 null이라 보이지 않는다. */
+  summary?: SummaryApi | null;
   onCopy: (id: string) => void;
   onDelete: (id: string) => void;
   onDownload?: (id: string) => void;
@@ -31,6 +35,7 @@ export function InboxList({ items, loading, fallback, downloading = null, query 
         {item.kind === 'text' && <TextActions id={item.id}
           fallbackBody={fallback?.id === item.id ? fallback.body : null}
           onCopy={() => onCopy(item.id)} onDelete={() => onDelete(item.id)} />}
+        {item.kind === 'text' && summary && <SummaryAction itemId={item.id} api={summary} />}
         {item.kind === 'file' && <FileActions downloading={downloading === item.id}
           onDownload={() => onDownload(item.id)} onDelete={() => onDelete(item.id)} />}
       </li>)}
