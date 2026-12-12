@@ -27,4 +27,6 @@ enable_signup = false
 enable_anonymous_sign_ins = false
 
 [auth.email]
-enable_signup = false
+# Supabase CLI에서 이 값은 이메일 로그인 제공자 자체를 켜고 끈다. false면 로그인도 막힌다.
+# 새 가입은 위 [auth] enable_signup = false가 모든 제공자에서 막는다.
+enable_signup = true
