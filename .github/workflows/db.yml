@@ -1,0 +1,22 @@
+name: db
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  supabase-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      # 로컬 Supabase DB만 띄워 빈 DB에 마이그레이션을 적용하고 pgTAP 테스트를 돌린다. 원격 DB에는 접속하지 않는다.
+      - run: supabase db start
+      - run: supabase test db
