@@ -1,7 +1,7 @@
 // 빌드한 manifest가 필요한 권한만 선언했는지 확인한다. 권한을 늘리면 이 목록과 리뷰를 함께 바꾼다.
 import { readFileSync } from 'node:fs';
 
-const ALLOWED = ['identity', 'storage', 'contextMenus'];
+const ALLOWED = ['identity', 'storage', 'contextMenus', 'alarms', 'notifications'];
 const manifest = JSON.parse(readFileSync(new URL('../.output/chrome-mv3/manifest.json', import.meta.url), 'utf8'));
 const problems = [];
 if (JSON.stringify(manifest.permissions) !== JSON.stringify(ALLOWED)) problems.push(`permissions ${JSON.stringify(manifest.permissions)}`);

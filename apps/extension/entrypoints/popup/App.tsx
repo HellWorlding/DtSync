@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { describeError, getText, listItems, sendText, type InboxItem } from '../../../../packages/shared/src/inbox/text';
 import { restoreSession, signOutExtension, type StorageArea } from '../../src/auth';
+import { ActiveReminders } from '../../src/reminders/ActiveReminders';
 import { DEFAULT_TARGET_NAME, describeRegisterError, MAX_TARGET_NAME, readRegistration, RegisterError, registerTarget,
   type ReminderRegistration, verifyRegistration } from '../../src/reminders/register';
 
@@ -23,9 +24,11 @@ export interface PopupProps {
   loadNotices?(): Promise<string[]>;
   /** 알람 기능을 켠 빌드에서만 넘긴다. 이 설치의 알람 등록 기록을 둔다(chrome.storage.local). */
   reminderArea?: StorageArea;
+  /** 알람 동작 뒤 백그라운드에 화면 정리를 요청한다. */
+  requestReminderSync?(): Promise<unknown>;
 }
 
-export function Popup({ client, openConnect, clipboard, webUrl, loadNotices, reminderArea }: PopupProps) {
+export function Popup({ client, openConnect, clipboard, webUrl, loadNotices, reminderArea, requestReminderSync }: PopupProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -79,7 +82,8 @@ export function Popup({ client, openConnect, clipboard, webUrl, loadNotices, rem
   return <>{noticeList && <div className="notice-wrap">{noticeList}</div>}
     <RecentInbox key={session.user.id} client={client} email={session.user.email}
       clipboard={clipboard} webUrl={webUrl} onSignOut={signOut}
-      reminders={reminderArea && <ReminderSetup client={client} area={reminderArea} userId={session.user.id} webUrl={webUrl} />} /></>;
+      reminders={reminderArea && <ReminderSetup client={client} area={reminderArea} userId={session.user.id} webUrl={webUrl}
+        requestSync={requestReminderSync ?? (async () => undefined)} />} /></>;
 }
 
 function RecentInbox({ client, email, clipboard, webUrl, onSignOut, reminders }: {
@@ -201,8 +205,8 @@ function RecentInbox({ client, email, clipboard, webUrl, onSignOut, reminders }:
  * 이 Chrome을 알람 받는 곳으로 등록한다. 열 때 저장소의 등록을 먼저 보이고, 서버에 해지 여부만 묻는다.
  * 이름 바꾸기·해제는 웹의 알람 화면에서 한다.
  */
-function ReminderSetup({ client, area, userId, webUrl }: {
-  client: SupabaseClient; area: StorageArea; userId: string; webUrl: string;
+function ReminderSetup({ client, area, userId, webUrl, requestSync }: {
+  client: SupabaseClient; area: StorageArea; userId: string; webUrl: string; requestSync(): Promise<unknown>;
 }) {
   const [record, setRecord] = useState<ReminderRegistration | null | undefined>(undefined);
   const [name, setName] = useState(DEFAULT_TARGET_NAME);
@@ -222,6 +226,8 @@ function ReminderSetup({ client, area, userId, webUrl }: {
         if (!mounted.current || !revoked) return;
         setRecord(null);
         setError(describeRegisterError(new RegisterError('TARGET_UNAUTHORIZED')));
+        // 이 설치에 떠 있던 알람도 백그라운드가 정리하게 한다.
+        void requestSync().catch(() => undefined);
       }, () => undefined);
     }, () => { if (mounted.current) setRecord(null); });
     return () => { mounted.current = false; };
@@ -234,6 +240,7 @@ function ReminderSetup({ client, area, userId, webUrl }: {
     try {
       const registered = await registerTarget(client, area, userId, name);
       if (mounted.current) setRecord(registered);
+      void requestSync().catch(() => undefined);
     } catch (reason) {
       if (!mounted.current) return;
       setError(describeRegisterError(reason));
@@ -255,6 +262,7 @@ function ReminderSetup({ client, area, userId, webUrl }: {
           onChange={event => setName(event.target.value)} />
         <button type="submit" disabled={busy}>{busy ? '등록하는 중…' : '이 Chrome에서 알람 받기'}</button>
       </form>}
+    {record?.targetId && <ActiveReminders client={client} area={area} userId={userId} requestSync={requestSync} />}
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }

@@ -23,3 +23,7 @@ li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 input { font: inherit; padding: 6px 8px; border: 1px solid #c7d2c9; border-radius: 8px; }
 .reminder-setup { display: grid; gap: 6px; padding: 10px; background: #fff; border-radius: 8px; }
 .reminder-setup p { margin: 0; }
+.active-reminders { display: grid; gap: 6px; }
+.active-reminders ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.active-reminders li { display: grid; gap: 2px; }
+.active-reminders .actions { display: flex; gap: 6px; }
