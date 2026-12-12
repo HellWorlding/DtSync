@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AgentApiError } from '../src/api';
 import { main } from '../src/cli';
 import { ConfigBusyError, loadConfig, withConfigLock } from '../src/config';
 import { AgentError, normalizeCode, pair, unpair, type AgentDeps } from '../src/pair';
@@ -146,6 +147,31 @@ describe('프로젝트', () => {
     expect((await loadConfig(home)).projects).toEqual({});
     expect(server.calls).toContain(`remove ${project.id}`);
     await expect(removeProject('notes', deps)).rejects.toMatchObject({ code: 'UNKNOWN_PROJECT' });
+  });
+
+  it('서버 등록 뒤 응답을 잃어도 다시 add 하면 같은 등록을 잇고, 서버에만 남은 등록은 remove로 지운다', async () => {
+    const { server, deps } = await paired();
+    const original = server.api.addProject;
+    server.api.addProject = async (...args) => {
+      await original(...args);
+      throw new AgentApiError('NETWORK');
+    };
+    await expect(addProject({ path: 'dtsync', cwd: work, home: root }, deps)).rejects.toMatchObject({ code: 'NETWORK' });
+    expect((await listProjects(deps)).projects.map(row => row.state)).toEqual(['not-on-this-mac']);
+    server.api.addProject = original;
+
+    const adopted = await addProject({ path: 'dtsync', cwd: work, home: root }, deps);
+    expect(adopted.adopted).toBe(true);
+    expect(server.calls.filter(call => call.startsWith('add '))).toHaveLength(1);
+    expect((await listProjects(deps)).projects.map(row => [row.id, row.state])).toEqual([[adopted.id, 'ready']]);
+
+    // 다른 맥 설정에서 잃은 것처럼 서버에만 남은 등록을 만들고 지운다.
+    const [device] = server.devices.values();
+    device.projects.push({ id: '00000000-0000-4000-8000-0000000000b1', alias: 'orphan', created_at: new Date().toISOString() });
+    const removed = await removeProject('orphan', deps);
+    expect(removed).toMatchObject({ id: '00000000-0000-4000-8000-0000000000b1', path: null });
+    expect(server.calls).toContain('remove 00000000-0000-4000-8000-0000000000b1');
+    await expect(removeProject('no-such', deps)).rejects.toMatchObject({ code: 'UNKNOWN_PROJECT' });
   });
 });
 

@@ -35,10 +35,13 @@ export async function addProject(input: { path: string; alias?: string; cwd: str
     const existing = Object.entries(config.projects).find(([, project]) => project.path === path);
     if (existing) throw new ProjectError('ALREADY_ADDED', `이미 '${existing[1].alias}'(으)로 등록된 폴더입니다.`);
     const alias = (input.alias ?? basename(path)).trim();
-    const created = await api.addProject(config.device!.id, secret, alias);
+    // 지난번 등록이 서버에만 남았으면(응답 유실·설정 저장 실패) 새로 만들지 않고 이 폴더에 잇는다.
+    const server = await api.whoami(config.device!.id, secret);
+    const orphan = server.projects.find(project => project.alias === alias && !Object.hasOwn(config.projects, project.id));
+    const created = orphan ?? await api.addProject(config.device!.id, secret, alias);
     config.projects[created.id] = { alias: created.alias, path };
     await saveConfig(deps.home, config);
-    return { id: created.id, alias: created.alias, path };
+    return { id: created.id, alias: created.alias, path, adopted: Boolean(orphan) };
   });
 }
 
@@ -50,7 +53,14 @@ export async function removeProject(idOrAlias: string, deps: AgentDeps) {
   return withConfigLock(deps.home, async () => {
     const { config, secret, api } = await credentials(deps);
     const found = findLocal(config, idOrAlias);
-    if (!found) throw new ProjectError('UNKNOWN_PROJECT', `등록된 프로젝트가 아닙니다: ${idOrAlias}`);
+    if (!found) {
+      // 이 맥 설정에는 없고 서버에만 남은 등록도 지울 수 있게 한다.
+      const server = await api.whoami(config.device!.id, secret);
+      const remote = server.projects.find(project => project.id === idOrAlias || project.alias === idOrAlias);
+      if (!remote) throw new ProjectError('UNKNOWN_PROJECT', `등록된 프로젝트가 아닙니다: ${idOrAlias}`);
+      await api.removeProject(config.device!.id, secret, remote.id);
+      return { id: remote.id, alias: remote.alias, path: null };
+    }
     await api.removeProject(config.device!.id, secret, found[0]);
     delete config.projects[found[0]];
     await saveConfig(deps.home, config);
