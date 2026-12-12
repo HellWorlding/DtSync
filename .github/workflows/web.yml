@@ -22,6 +22,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:unit --workspace @dtsync/web
+      # 확장은 가상 주소·공개 키 자리값으로 빌드해 권한과 번들만 확인한다.
+      - run: npm run test --workspace @dtsync/extension
+      - run: npm run build --workspace @dtsync/extension
+        env:
+          VITE_SUPABASE_URL: https://ci.supabase.example.test
+          VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+          VITE_DTSYNC_WEB_URL: https://ci-web.example.test
+      - run: node -e "const m=require('./apps/extension/.output/chrome-mv3/manifest.json'); const p=JSON.stringify(m.permissions); if (p!=='[\"identity\",\"storage\"]' || m.host_permissions || m.content_scripts) { console.error(m); process.exit(1); }"
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
       # 인증과 API는 모의 응답이다. 실제 Supabase·실기기 검증을 대신하지 않는다.

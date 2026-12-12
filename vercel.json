@@ -3,6 +3,7 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build -w apps/web",
   "outputDirectory": "apps/web/dist",
+  "rewrites": [{ "source": "/extension/connect", "destination": "/index.html" }],
   "git": {
     "deploymentEnabled": {
       "*": false,
