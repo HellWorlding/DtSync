@@ -6,6 +6,9 @@ import { AgentApiError, createAgentApi } from './api.js';
 import { agentHome, ConfigBusyError, type AgentConfig } from './config.js';
 import { AgentError, pair, unpair, credentials, type AgentDeps } from './pair.js';
 import { addProject, listProjects, ProjectError, removeProject } from './projects.js';
+import { realClock } from './lease.js';
+import { runClaude } from './providers/claude.js';
+import { runLoop, RunnerBusyError, type RunnerDeps } from './runner.js';
 import { defaultStore } from './secrets.js';
 
 const USAGE = `사용법:
@@ -14,6 +17,7 @@ const USAGE = `사용법:
   dtsync-agent project add <폴더> [--alias 별칭]
   dtsync-agent project list
   dtsync-agent project remove <ID 또는 별칭>
+  dtsync-agent run [--once] [--timeout-minutes 30]
   dtsync-agent unpair`;
 
 const API_MESSAGES: Record<string, string> = {
@@ -35,9 +39,11 @@ function option(args: string[], name: string): string | undefined {
   return value;
 }
 
-export interface Io { out(line: string): void; err(line: string): void; cwd: string; env: NodeJS.ProcessEnv }
+export interface Io { out(line: string): void; err(line: string): void; cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal }
 
-export async function main(argv: string[], deps: AgentDeps, io: Io): Promise<number> {
+type MainDeps = AgentDeps & Partial<Pick<RunnerDeps, 'clock' | 'cli'>>;
+
+export async function main(argv: string[], deps: MainDeps, io: Io): Promise<number> {
   const args = [...argv];
   try {
     const command = args.shift();
@@ -81,6 +87,20 @@ export async function main(argv: string[], deps: AgentDeps, io: Io): Promise<num
       io.err(USAGE);
       return 2;
     }
+    if (command === 'run') {
+      const once = args.includes('--once');
+      const minutes = Number(option(args, '--timeout-minutes') ?? io.env.DTSYNC_TIMEOUT_MINUTES ?? 30);
+      if (!Number.isFinite(minutes) || minutes < 1 || minutes > 240) { io.err('--timeout-minutes는 1~240 사이여야 합니다.'); return 2; }
+      const runner: RunnerDeps = {
+        ...deps,
+        clock: deps.clock ?? realClock,
+        cli: deps.cli ?? (request => runClaude({ ...request, cliPath: io.env.DTSYNC_CLAUDE_PATH || 'claude', env: io.env })),
+        log: line => io.out(`${new Date().toISOString()} ${line}`),
+      };
+      io.out(once ? '작업이 있으면 한 건 실행합니다.' : '작업을 기다립니다. 멈추려면 Ctrl-C를 누르세요.');
+      await runLoop(runner, { once, timeoutMs: minutes * 60_000, stop: io.signal });
+      return 0;
+    }
     if (command === 'unpair') {
       const device = await unpair(deps);
       io.out(device ? `이 맥의 등록 정보를 지웠습니다. 웹의 실행 기기 목록에서 '${device.name}'을 해지하세요.` : '등록된 기기가 없습니다.');
@@ -90,7 +110,7 @@ export async function main(argv: string[], deps: AgentDeps, io: Io): Promise<num
     return command ? 2 : 0;
   } catch (error) {
     if (error instanceof AgentApiError) { io.err(API_MESSAGES[error.code] ?? API_MESSAGES.SERVER); return 1; }
-    if (error instanceof AgentError || error instanceof ProjectError || error instanceof ConfigBusyError) { io.err(error.message); return 1; }
+    if (error instanceof AgentError || error instanceof ProjectError || error instanceof ConfigBusyError || error instanceof RunnerBusyError) { io.err(error.message); return 1; }
     throw error;
   }
 }
@@ -106,7 +126,11 @@ export function defaultDeps(env: NodeJS.ProcessEnv = process.env): AgentDeps {
 
 // 직접 실행할 때만 동작한다(테스트에서 import해도 실행되지 않는다).
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const stop = new AbortController();
+  process.once('SIGINT', () => stop.abort());
+  process.once('SIGTERM', () => stop.abort());
   main(process.argv.slice(2), defaultDeps(), {
+    signal: stop.signal,
     out: line => process.stdout.write(`${line}\n`),
     err: line => process.stderr.write(`${line}\n`),
     cwd: process.cwd(),
