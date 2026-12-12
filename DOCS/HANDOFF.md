@@ -46,6 +46,10 @@ send_text의 비인증 오류 코드를 `AUTH_REQUIRED`에서 다른 RPC와 같�
 
 배포 설정과 자동 두 기기 검사를 추가했다. 저장소 루트 `vercel.json`은 main만 자동 배포하고 다른 브랜치·프리뷰는 끈다(`*`, `**`는 false, `main`은 true). CI `storage-integration`이 실제 로컬 Supabase에 Playwright 두 세션을 붙여 `apps/web/e2e/device-transfer.spec.ts`를 돈다. 배포 순서와 실기기 기록표는 `DOCS/RELEASE-CHECK.md`. 실제 배포, 호스팅 연결, 실기기 검수는 하지 않았다. 소유자가 할 일이다.
 
+**2026-12-12 · PR-12 (GitHub PR #12, 브랜치 `pr/12-extension-popup`, PR-11 위에 쌓음)**
+
+`apps/extension`에 WXT·MV3 Chrome 팝업을 추가했다. 권한은 `identity`, `storage` 두 개뿐이고 `host_permissions`·콘텐츠 스크립트는 없다(CI가 빌드한 manifest를 검사). 로그인: 팝업이 PKCE verifier·state를 만들고 `chrome.identity.launchWebAuthFlow`로 웹 `/extension/connect`를 연다. 웹에 로그인한 사용자가 확장 ID를 보고 ‘연결’을 누르면 `create_extension_link`가 2분짜리 일회성 코드를 만든다(해시만 저장, 계정당 미사용 5개). 확장은 코드·verifier를 Edge Function `extension-exchange`에 보내고, 함수는 service_role `redeem_extension_link`로 한 번만 소유자를 확인한 뒤 `generateLink`(메일 없음)의 토큰 해시를 준다. 확장은 `verifyOtp`로 웹과 별개인 새 세션을 만들고 `chrome.storage.local`에 둔다. 웹 세션 토큰은 넘어오지 않는다. 팝업은 열 때 세션을 복원(만료면 새로 고침, 실패면 지움)하고 최근 10개를 읽는다. 보내기는 웹과 같은 요청 ID 재사용 계약, 원문 복사는 `get_item`, 클립보드 거절 시 직접 복사용 원문을 보여 준다. 계정이 바뀌면 목록 컴포넌트를 새로 만든다. 테스트: 확장 9건(실제 supabase-js 클라이언트 + 가상 HTTP 서버로 재시작·만료·로그아웃·계정 교체·저장소 실패, 요청 ID, 복사 실패, 연결 state·거절), 웹 연결 화면 4건, 교환 함수 4건, `supabase/tests/extension_links.sql` 5건(중복 사용·verifier·리디렉션·만료·개수). 실제 Chrome 두 프로필 로드와 두 OS 검수, Edge Function 배포는 하지 않았다. 소유자가 할 일이다.
+
 `apps/web/src/inbox/Inbox.tsx`를 `useInbox.ts`(초안·요청 키·전송 중·재시도·새로고침·복사·삭제), `TextComposer.tsx`, `InboxList.tsx`, `TextActions.tsx`로 나눴다. 동작은 바꾸지 않았다. `text-flow.test.tsx`(vitest + jsdom + Testing Library 5건)가 실패 후 초안 유지와 같은 요청 키 재시도, 수정 후 새 요청, 전송 중 중복 제출 1회, 클립보드 거절 시 선택용 원문, 계정 변경 시 초안 삭제를 확인한다. 요청 키 재사용이나 중복 제출 방지를 일부러 지우면 해당 테스트가 실패하는 것도 확인했다. 맥 → Windows → 맥 실기기 왕복과 소요 시간 기록은 남아 있다.
 
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.

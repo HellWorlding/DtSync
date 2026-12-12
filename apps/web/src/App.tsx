@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { getDeviceName, signOutHere, supabase } from './auth/session';
 import { SignIn } from './auth/SignIn';
+import { EXTENSION_CONNECT_PATH, ExtensionConnect } from './auth/ExtensionConnect';
 import { DeviceName } from './auth/DeviceName';
 import { Inbox } from './inbox/Inbox';
 import { supabaseLiveSource } from './inbox/live';
@@ -49,6 +50,9 @@ export default function App() {
       <p className="description">서비스 주소와 공개 키를 설정한 뒤 다시 실행해 주세요.</p></section>
       : loading ? <p role="status">계정을 확인하는 중입니다.</p>
       // 계정이 바뀌면 key가 바뀌어 이전 계정의 화면 상태와 별칭을 모두 버린다.
+      : session && window.location.pathname === EXTENSION_CONNECT_PATH
+        ? <ExtensionConnect client={supabase} email={session.user.email} search={window.location.search}
+          navigate={url => window.location.assign(url)} />
       : session ? <Account key={session.user.id} client={supabase} session={session} />
       : <SignIn client={supabase} />}
   </main>;

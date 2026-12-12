@@ -34,3 +34,7 @@ enable_signup = true
 # 정리 함수는 사용자 JWT 대신 CLEANUP_SECRET으로 호출한다(index.ts에서 검사).
 [functions.cleanup-storage]
 verify_jwt = false
+
+# 확장 연결 코드 교환은 사용자 JWT 없이 부른다. 코드·PKCE·확장 출처로 검사한다(exchange.ts).
+[functions.extension-exchange]
+verify_jwt = false

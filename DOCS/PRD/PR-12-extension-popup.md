@@ -2,7 +2,7 @@
 
 | 상위 작업 | 선행 PR | 예상 변경량 | 상태 |
 |---|---|---:|---|
-| E1 | [PR-11](PR-11-personal-release.md) | 약 430줄 | 초안 PR 열림 · 구현 예정 |
+| E1 | [PR-11](PR-11-personal-release.md) | 약 430줄 | 코드·테스트 완료 · 실제 Chrome 검수 대기 |
 
 ## 사용자에게 생기는 변화
 
@@ -29,3 +29,10 @@
 **리뷰에 남길 증거** · 확장 로컬 빌드와 별도 프로필 두 개의 동작 기록.
 
 [전체 PR 기획서](README.md) · [후속 기능 설계](../ROADMAP.md)
+
+## 구현 메모 (2026-12-12)
+
+- 권한은 `identity`, `storage`만 쓴다. 서비스 호출은 CORS가 열린 HTTPS라 호스트 권한이 필요 없어 계획의 ‘서비스 호스트 권한’은 넣지 않았다.
+- 로그인: 웹 확인 화면(`apps/web/src/auth/ExtensionConnect.tsx`) → 일회성 코드(`20261212001100_extension_links.sql`) → 교환 함수(`supabase/functions/extension-exchange`) → 확장 전용 새 세션.
+- 빌드: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_DTSYNC_WEB_URL`을 셸 환경 변수로 주고 `npm run build -w @dtsync/extension`. 결과는 `apps/extension/.output/chrome-mv3`(Chrome ‘압축해제된 확장 프로그램 로드’).
+- 소유자 할 일: `supabase functions deploy extension-exchange`, 웹 배포 주소를 빌드 변수로 넣어 두 PC의 별도 Chrome 프로필에서 로드·연결·왕복 확인.

@@ -30,6 +30,8 @@ DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언
 | `get_item` | id → 원문 또는 파일 메타데이터 | 목록의 짧은 미리보기와 별개로 원문 전체 복사. 파일은 비공개 Storage에서 인증 다운로드 후 원래 이름으로 저장 |
 | `delete_item` | id → id, state | 행 잠금 후 deleted. 목록·본문·Storage 읽기 권한을 즉시 닫고 뒤에서 객체 삭제. 동일 소유자의 중복 삭제는 성공 처리 |
 
+확장 로그인은 별도 세션이다. 웹 `/extension/connect?redirect_uri=https://<확장ID>.chromiumapp.org/&challenge=<S256>&state=…`에서 사용자가 확인하면 `create_extension_link(p_challenge, p_redirect_uri)`가 2분짜리 코드를 돌려주고 웹은 `redirect_uri?code=…&state=…`로 보낸다. 확장은 `POST /functions/v1/extension-exchange {code, verifier, redirect_uri}`로 `token_hash`를 받아 `verifyOtp({token_hash, type: 'magiclink'})`로 세션을 만든다. 코드는 한 번만 쓰이며 verifier·리디렉션·요청 출처(`chrome-extension://<같은 ID>`)가 맞지 않으면 소모되고 `invalid_grant`다.
+
 예를 들어 맥의 선택 영역에 `npm run dev`가 있을 때 다음 한 요청으로 보낸다.
 
 ```http
