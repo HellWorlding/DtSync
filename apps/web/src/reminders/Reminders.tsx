@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   describeRemindersError, MAX_TARGET_NAME, type Reminder, type RemindersApi, type ReminderTarget,
 } from '../../../../packages/shared/src/reminders/api';
@@ -17,14 +17,21 @@ export function Reminders({ api, now: fixedNow }: { api: RemindersApi; now?: () 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // 다시 읽기마다 번호를 매긴다. 늦게 도착한 응답이나, 그 뒤에 만들기·고치기·지우기·설치 변경이 있었다면
+  // 그 응답은 낡았으므로 버린다(방금 만든 알람이 사라지거나 지운 알람이 되살아나지 않게).
+  const generation = useRef(0);
+  const invalidate = () => { generation.current += 1; };
+
   const reload = useCallback(async () => {
+    const mine = ++generation.current;
     try {
       const [nextTargets, nextReminders] = await Promise.all([api.listTargets(), api.list()]);
+      if (mine !== generation.current) return;
       setTargets(nextTargets);
       setReminders(nextReminders);
       setError(null);
     } catch (cause) {
-      setError(describeRemindersError(cause));
+      if (mine === generation.current) setError(describeRemindersError(cause));
     }
   }, [api]);
 
@@ -43,6 +50,7 @@ export function Reminders({ api, now: fixedNow }: { api: RemindersApi; now?: () 
     setNotice(null);
     try {
       await api.remove(reminder.id);
+      invalidate();
       setReminders(current => current.filter(item => item.id !== reminder.id));
       if (editing?.id === reminder.id) setEditing(null);
       setNotice(`‘${reminder.title}’ 알람을 지웠습니다.`);
@@ -59,12 +67,13 @@ export function Reminders({ api, now: fixedNow }: { api: RemindersApi; now?: () 
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
     {targets === null ? <p role="status">알람을 불러오는 중입니다.</p> : <>
-      <TargetList api={api} targets={targets} onChange={setTargets} onError={setError} onReload={() => void reload()} />
+      <TargetList api={api} targets={targets} onChange={next => { invalidate(); setTargets(next); }} onError={setError} onReload={() => void reload()} />
       {targets.length > 0 && <>
         <h3>{editing ? `‘${editing.title}’ 고치기` : '새 알람'}</h3>
         <ReminderForm key={editing?.id ?? 'new'} api={api} targets={targets} editing={editing} now={clock()}
           onCancel={editing ? () => setEditing(null) : undefined}
           onSaved={(saved, created) => {
+            invalidate();
             upsert(saved);
             setEditing(null);
             setNotice(created ? '알람을 만들었습니다.' : '고친 내용을 저장했습니다.');

@@ -62,7 +62,11 @@ export function ReminderForm({ api, targets, editing, now, onSaved, onCancel }: 
     if (!text) { setError('제목을 입력해 주세요.'); return; }
     if (!target) { setError('알람을 받을 Chrome을 골라 주세요.'); return; }
     if (!rule) { setError(kind === 'once' ? '날짜와 시각을 골라 주세요.' : '요일을 하나 이상 고르고 시각을 정해 주세요.'); return; }
-    if (!preview) { setError('지난 시각입니다. 앞으로의 날짜와 시각을 골라 주세요.'); return; }
+    // 켜진 알람의 제목·보여 줄 방식만 고칠 때는 열린 발생 건(연기 포함)을 그대로 두므로 시각 검사를 하지 않는다.
+    // 이미 울린 일회 알람도 이름이나 방식을 바꿀 수 있다. 설치·규칙·시각·시간대를 바꾸면 앞으로의 시각이어야 한다.
+    const scheduleKept = editing !== null && editing.active && editing.target_id === target.id
+      && JSON.stringify(ruleOf(editing)) === JSON.stringify(rule);
+    if (!preview && !scheduleKept) { setError('지난 시각입니다. 앞으로의 날짜와 시각을 골라 주세요.'); return; }
     const input: ReminderInput = { targetId: target.id, title: text, rule, delivery };
     setBusy(true);
     try {
