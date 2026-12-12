@@ -93,6 +93,9 @@ test('같은 계정 두 기기가 텍스트·파일을 새로고침 없이 주�
   await expect(row(mac, fileName)).toBeVisible();
   await expect(row(mac, title)).toHaveCount(0);
   await inbox(mac).getByRole('button', { name: '검색 지우기' }).click();
+  // 검색을 지우면 목록이 잠시 비므로, 전체 목록이 돌아와 텍스트 행이 다시 보인 뒤에 삭제를 시험한다.
+  await expect(inbox(mac).getByRole('heading', { name: '최근 항목' })).toBeVisible();
+  await expect(row(mac, title)).toBeVisible();
 
   // 4. Windows에서 지우면 맥 화면에서도 사라진다.
   await row(windows, title).getByRole('button', { name: '삭제', exact: true }).click();
