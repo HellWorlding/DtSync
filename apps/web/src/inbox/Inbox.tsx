@@ -32,7 +32,18 @@ export function Inbox({ client, sourceLabel, transport }: {
     const pasted = filesFromClipboard(event.clipboardData);
     if (pasted.length === 0 || files.sending) return;
     event.preventDefault();
-    input.choose(pasted);
+    chooseFiles(pasted, { fromClipboard: true });
+  }
+
+  function chooseFiles(chosen: File[], options?: { fromClipboard?: boolean }) {
+    if (chosen.length > 0) inbox.clearNotice();
+    input.choose(chosen, options);
+  }
+
+  function sendChosen() {
+    if (!input.pending) return;
+    inbox.clearNotice();
+    void files.send(input.pending);
   }
 
   return <section className="inbox" onPaste={paste}>
@@ -43,8 +54,8 @@ export function Inbox({ client, sourceLabel, transport }: {
     <TextComposer draft={inbox.draft} sending={inbox.sending} onChange={inbox.setDraft} onSend={() => void inbox.send()} />
     <FileComposer pending={input.pending} problem={input.problem} previewUrl={input.previewUrl}
       sending={files.sending} progress={files.progress} failed={files.failed}
-      onChoose={input.choose} onClear={input.clear}
-      onSend={() => { if (input.pending) void files.send(input.pending); }} />
+      onChoose={chosen => chooseFiles(chosen)} onClear={input.clear}
+      onSend={sendChosen} />
     {inbox.error && <p className="error" role="alert">{inbox.error}</p>}
     {files.error && <p className="error" role="alert">{files.error}</p>}
     {inbox.loadError && <p className="error" role="alert">{inbox.loadError}</p>}

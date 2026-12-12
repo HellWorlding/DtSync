@@ -120,5 +120,10 @@ export function useInbox(client: SupabaseClient, sourceLabel: string | null) {
     setNotice(message);
   }
 
-  return { draft, setDraft, send, sending, items, loading, refresh, error, loadError, notice, announce, fallback, copy, remove };
+  /** 새 작업을 시작하면 지난 성공 알림을 지워 이번 결과로 오해하지 않게 한다. */
+  function clearNotice() {
+    setNotice('');
+  }
+
+  return { draft, setDraft, send, sending, items, loading, refresh, error, loadError, notice, announce, clearNotice, fallback, copy, remove };
 }
