@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { loadConfig } from '../src/config';
+import { ConfigBusyError, loadConfig, withConfigLock } from '../src/config';
 import { AgentError, normalizeCode, pair, unpair, type AgentDeps } from '../src/pair';
 import { addProject, canonicalProjectPath, listProjects, removeProject, resolveProject } from '../src/projects';
 import { fileStore, keychainStore, memoryStore, type RunCommand } from '../src/secrets';
@@ -146,6 +146,48 @@ describe('프로젝트', () => {
     expect((await loadConfig(home)).projects).toEqual({});
     expect(server.calls).toContain(`remove ${project.id}`);
     await expect(removeProject('notes', deps)).rejects.toMatchObject({ code: 'UNKNOWN_PROJECT' });
+  });
+});
+
+describe('설정 잠금', () => {
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+  function slowAdds(ctx: Awaited<ReturnType<typeof paired>>) {
+    const api = ctx.server.api;
+    ctx.deps.api = () => ({ ...api, async addProject(...args: Parameters<typeof api.addProject>) { await sleep(40); return api.addProject(...args); } });
+  }
+
+  it('겹쳐 실행한 project add 두 개가 서로의 등록을 덮어쓰지 않는다', async () => {
+    const ctx = await paired();
+    slowAdds(ctx);
+    const [a, b] = await Promise.all([
+      addProject({ path: 'dtsync', cwd: work, home: root }, ctx.deps),
+      addProject({ path: 'notes', cwd: work, home: root }, ctx.deps),
+    ]);
+    const config = await loadConfig(home);
+    expect(Object.keys(config.projects).sort()).toEqual([a.id, b.id].sort());
+  });
+
+  it('같은 폴더를 다른 별칭으로 동시에 등록하면 하나만 서버에 올라간다', async () => {
+    const ctx = await paired();
+    slowAdds(ctx);
+    const results = await Promise.allSettled([
+      addProject({ path: 'dtsync', alias: 'one', cwd: work, home: root }, ctx.deps),
+      addProject({ path: 'dtsync', alias: 'two', cwd: work, home: root }, ctx.deps),
+    ]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'ALREADY_ADDED' } });
+    expect(ctx.server.calls.filter(call => call.startsWith('add '))).toHaveLength(1);
+    expect(Object.keys((await loadConfig(home)).projects)).toHaveLength(1);
+  });
+
+  it('살아 있는 다른 명령의 잠금은 기다리다 알리고, 끝난 프로세스의 잠금은 넘겨받는다', async () => {
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, 'config.lock'), `${process.pid}\n`);
+    await expect(withConfigLock(home, async () => 'x', { waitMs: 150, pollMs: 20 })).rejects.toBeInstanceOf(ConfigBusyError);
+    await writeFile(join(home, 'config.lock'), '999999999\n');
+    await expect(withConfigLock(home, async () => 'taken', { waitMs: 150, pollMs: 20 })).resolves.toBe('taken');
+    await expect(stat(join(home, 'config.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
 

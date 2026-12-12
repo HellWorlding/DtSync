@@ -12,3 +12,6 @@
 .device-list .confirm { color: #a03d32; font-size: 14px; }
 .device-list .confirm button { width: auto; margin-right: 8px; }
 .danger { background: #a03d32; }
+.device-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.device-actions button { width: auto; }
+.notice { color: #2f5c3e; background: #eef6ef; border-radius: 8px; padding: 8px 12px; }
