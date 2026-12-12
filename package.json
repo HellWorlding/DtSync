@@ -2,7 +2,8 @@
   "name": "dtsync",
   "private": true,
   "workspaces": [
-    "apps/web"
+    "apps/web",
+    "apps/extension"
   ],
   "scripts": {
     "dev": "npm run dev --workspace @dtsync/web",
