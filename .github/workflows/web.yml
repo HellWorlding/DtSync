@@ -1,0 +1,28 @@
+name: web
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:unit --workspace @dtsync/web
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      # 인증과 API는 모의 응답이다. 실제 Supabase·실기기 검증을 대신하지 않는다.
+      - run: npx playwright test
+        working-directory: apps/web
