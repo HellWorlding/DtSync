@@ -44,6 +44,11 @@ export function fakeServer() {
       device.projects = device.projects.filter(project => project.id !== projectId);
       return device.projects.length < before;
     },
+    // 작업 RPC는 runner.test.ts의 가짜가 다룬다.
+    claimJob: async () => null,
+    startJob: async () => { throw new AgentApiError('SERVER'); },
+    renewJob: async () => { throw new AgentApiError('SERVER'); },
+    finishJob: async () => { throw new AgentApiError('SERVER'); },
   };
   return {
     api, calls, devices,

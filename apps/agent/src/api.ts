@@ -9,9 +9,29 @@ export interface AgentApi {
   whoami(deviceId: string, secret: string): Promise<DeviceInfo>;
   addProject(deviceId: string, secret: string, alias: string): Promise<ServerProject>;
   removeProject(deviceId: string, secret: string, projectId: string): Promise<boolean>;
+  claimJob(deviceId: string, secret: string, leaseSeconds: number): Promise<ClaimedJob | null>;
+  startJob(deviceId: string, secret: string, attemptId: string, leaseSeconds: number): Promise<{ lease_expires_at: string }>;
+  renewJob(deviceId: string, secret: string, attemptId: string, leaseSeconds: number): Promise<{ lease_expires_at: string; cancel_requested: boolean }>;
+  finishJob(deviceId: string, secret: string, attemptId: string, result: JobResult): Promise<unknown>;
 }
 
-const KNOWN = ['INVALID_CODE', 'INVALID_NAME', 'DEVICE_UNAUTHORIZED', 'ALIAS_TAKEN', 'INVALID_ALIAS', 'TOO_MANY_PROJECTS'] as const;
+export interface ClaimedJob {
+  job_id: string;
+  attempt_id: string;
+  project_id: string | null;
+  provider: string;
+  prompt: string;
+  session_id: string | null;
+  lease_expires_at: string;
+}
+
+export type JobOutcome = 'succeeded' | 'failed' | 'limited' | 'canceled';
+export interface JobResult { outcome: JobOutcome; summary: string | null; error_code: string | null; retry_at: string | null }
+
+const KNOWN = [
+  'INVALID_CODE', 'INVALID_NAME', 'DEVICE_UNAUTHORIZED', 'ALIAS_TAKEN', 'INVALID_ALIAS', 'TOO_MANY_PROJECTS',
+  'CANCELED', 'STALE_ATTEMPT', 'LEASE_EXPIRED', 'ALREADY_FINISHED', 'NOT_STARTED', 'ATTEMPT_NOT_FOUND', 'CANCEL_NOT_REQUESTED',
+] as const;
 export type AgentErrorCode = typeof KNOWN[number] | 'NETWORK' | 'SERVER';
 
 export class AgentApiError extends Error {
@@ -45,5 +65,16 @@ export function createAgentApi(url: string, publishableKey: string): AgentApi {
     addProject: (deviceId, secret, alias) => call('agent_add_project', { p_device_id: deviceId, p_secret: secret, p_alias: alias }),
     removeProject: (deviceId, secret, projectId) =>
       call('agent_remove_project', { p_device_id: deviceId, p_secret: secret, p_project_id: projectId }),
+    claimJob: (deviceId, secret, leaseSeconds) =>
+      call('agent_claim_job', { p_device_id: deviceId, p_secret: secret, p_lease_seconds: leaseSeconds }),
+    startJob: (deviceId, secret, attemptId, leaseSeconds) =>
+      call('agent_start_job', { p_device_id: deviceId, p_secret: secret, p_attempt_id: attemptId, p_lease_seconds: leaseSeconds }),
+    renewJob: (deviceId, secret, attemptId, leaseSeconds) =>
+      call('agent_renew_job', { p_device_id: deviceId, p_secret: secret, p_attempt_id: attemptId, p_lease_seconds: leaseSeconds }),
+    finishJob: (deviceId, secret, attemptId, result) =>
+      call('agent_finish_job', {
+        p_device_id: deviceId, p_secret: secret, p_attempt_id: attemptId, p_outcome: result.outcome,
+        p_summary: result.summary, p_error_code: result.error_code, p_retry_at: result.retry_at,
+      }),
   };
 }

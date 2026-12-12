@@ -1,0 +1,91 @@
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { claudeArgs, cliEnv, interpretClaudeOutput, parseRetryAt, runClaude } from '../src/providers/claude';
+
+const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
+let dir: string;
+beforeEach(async () => { dir = await realpath(await mkdtemp(join(tmpdir(), 'dtsync-cli-'))); });
+afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+function run(mode: string, extra: { timeoutMs?: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv } = {}) {
+  const record = join(dir, 'record.json');
+  return {
+    record,
+    result: runClaude({
+      cliPath: process.execPath,
+      prefixArgs: [FAKE],
+      cwd: dir,
+      prompt: '가짜 프롬프트: README를 읽고 요약해 줘 --tools Bash',
+      sessionId: null,
+      env: { PATH: process.env.PATH, HOME: dir, CLAUDE_FAKE_MODE: mode, CLAUDE_FAKE_RECORD: record, DTSYNC_FAKE_SECRET: 'x', ...extra.env },
+      signal: extra.signal ?? new AbortController().signal,
+      timeoutMs: extra.timeoutMs ?? 10_000,
+      killGraceMs: 200,
+    }),
+  };
+}
+
+describe('Claude CLI 실행', () => {
+  it('프롬프트는 표준입력으로만 넘기고 읽기 전용 도구만 허용한다', async () => {
+    const { record, result } = run('ok');
+    expect(await result).toMatchObject({ kind: 'ok', errorCode: null });
+    const seen = JSON.parse(await readFile(record, 'utf8'));
+    expect(seen.stdin).toBe('가짜 프롬프트: README를 읽고 요약해 줘 --tools Bash');
+    expect(seen.argv.join(' ')).not.toContain('가짜 프롬프트');
+    expect(seen.argv).toEqual(claudeArgs(null));
+    expect(seen.argv).toEqual(expect.arrayContaining(['--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk']));
+    expect(seen.cwd).toBe(dir);
+    expect(seen.env).not.toContain('DTSYNC_FAKE_SECRET');
+    expect(seen.env).toContain('HOME');
+  });
+
+  it('세션이 있으면 이어서 실행한다', () => {
+    expect(claudeArgs('11111111-1111-4111-8111-111111111111').slice(-2)).toEqual(['--resume', '11111111-1111-4111-8111-111111111111']);
+  });
+
+  it('제한 응답은 풀리는 시각과 함께, 인증 만료와 읽을 수 없는 출력은 실패로 해석한다', async () => {
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const limited = await run('limit', { env: { CLAUDE_FAKE_RESET: String(reset) } }).result;
+    expect(limited).toMatchObject({ kind: 'limited', errorCode: 'USAGE_LIMIT' });
+    expect(limited.retryAt?.getTime()).toBe(reset * 1000);
+    expect(await run('auth').result).toMatchObject({ kind: 'auth', errorCode: 'AUTH_EXPIRED' });
+    expect(await run('garbage').result).toMatchObject({ kind: 'error', errorCode: 'CLI_OUTPUT_UNREADABLE' });
+  });
+
+  it('시간 초과면 프로세스를 끄고 TIMEOUT으로 돌려준다', async () => {
+    const { record, result } = run('hang', { timeoutMs: 300 });
+    expect(await result).toMatchObject({ kind: 'timeout', errorCode: 'TIMEOUT' });
+    const { pid } = JSON.parse(await readFile(record, 'utf8'));
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it('중단 신호를 받으면 프로세스를 끄고 aborted로 돌려준다', async () => {
+    const abort = new AbortController();
+    const { result } = run('hang', { signal: abort.signal });
+    setTimeout(() => abort.abort(), 200);
+    expect(await result).toMatchObject({ kind: 'aborted' });
+  });
+
+  it('CLI가 없으면 CLI_NOT_FOUND', async () => {
+    const result = await runClaude({
+      cliPath: join(dir, 'no-such-claude'), cwd: dir, prompt: 'x', sessionId: null, env: {}, signal: new AbortController().signal, timeoutMs: 1000,
+    });
+    expect(result).toMatchObject({ kind: 'not_found', errorCode: 'CLI_NOT_FOUND' });
+  });
+
+  it('해석 규칙', () => {
+    const now = Date.parse('2026-12-12T00:00:00Z');
+    const inHour = now / 1000 + 3600;
+    expect(parseRetryAt(`limit|${inHour}`, now)).toEqual(new Date(inHour * 1000));
+    expect(parseRetryAt(`limit|${now / 1000 - 60}`, now)).toBeNull();
+    expect(parseRetryAt(`limit|${now / 1000 + 30 * 86_400}`, now)).toBeNull();
+    expect(parseRetryAt('limit resets 3pm', now)).toBeNull();
+    expect(interpretClaudeOutput('{"type":"result","subtype":"success","is_error":false,"result":"' + 'a'.repeat(3000) + '"}', '', 0).summary).toHaveLength(2000);
+    expect(interpretClaudeOutput('', "You've hit your limit · resets 3pm", 1, now)).toMatchObject({ kind: 'limited', retryAt: null });
+    expect(interpretClaudeOutput('{"type":"result","subtype":"error_max_turns","is_error":true,"result":"x"}', '', 1)).toMatchObject({ kind: 'error', errorCode: 'CLI_ERROR' });
+    expect(cliEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'k', DTSYNC_SUPABASE_URL: 'u', AWS_SECRET_ACCESS_KEY: 's' })).toEqual({ PATH: '/bin', ANTHROPIC_API_KEY: 'k' });
+  });
+});

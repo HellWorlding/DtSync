@@ -78,8 +78,19 @@ export async function withConfigLock<T>(
   fn: () => Promise<T>,
   options: { waitMs?: number; staleMs?: number; pollMs?: number } = {},
 ): Promise<T> {
+  return withFileLock(home, LOCK, fn, options, () => new ConfigBusyError());
+}
+
+/** withConfigLock과 같은 방식의 잠금. 실행 루프처럼 오래 잡는 잠금은 staleMs를 Infinity로 둔다(프로세스가 살아 있으면 넘기지 않음). */
+export async function withFileLock<T>(
+  home: string,
+  name: string,
+  fn: () => Promise<T>,
+  options: { waitMs?: number; staleMs?: number; pollMs?: number },
+  busy: () => Error,
+): Promise<T> {
   await mkdir(home, { recursive: true, mode: 0o700 });
-  const path = join(home, LOCK);
+  const path = join(home, name);
   const deadline = Date.now() + (options.waitMs ?? 15_000);
   for (;;) {
     try {
@@ -102,7 +113,7 @@ export async function withConfigLock<T>(
       await unlink(path).catch(() => undefined);
       continue;
     }
-    if (Date.now() >= deadline) throw new ConfigBusyError();
+    if (Date.now() >= deadline) throw busy();
     await new Promise(resolve => setTimeout(resolve, options.pollMs ?? 100));
   }
   try {
