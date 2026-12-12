@@ -52,6 +52,8 @@ jobs:
           npm run test:integration -w apps/web
           # PR-08: 만료 작업과 finish_file이 같은 행을 두고 겨룰 때 먼저 잠근 쪽만 이기는지 두 연결로 확인한다.
           DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/cleanup_race.sh
+          # PR-17: 같은 기기의 실행기 여럿이 동시에 claim해도 실행권은 하나만 나가는지 실제 연결로 확인한다.
+          DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/job_claim_race.sh
           # PR-11: 같은 계정 두 브라우저 세션과 다른 계정 하나로 실제 로컬 Supabase에서 왕복을 확인한다.
           cd apps/web
           npx playwright install --with-deps chromium
