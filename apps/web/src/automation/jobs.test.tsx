@@ -176,6 +176,53 @@ describe('예약 작업', () => {
     await waitFor(() => expect(api.resume).toHaveBeenCalledWith(review.id));
   });
 
+  it('예약 전에 시작한 다시 읽기가 늦게 와도 방금 예약한 작업을 지우지 않는다', async () => {
+    let release: (jobs: AgentJob[]) => void = () => undefined;
+    const scheduled = job({ prompt: '늦은 응답 뒤에도 남아야 하는 예약' });
+    const list = vi.fn()
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise<AgentJob[]>(resolve => { release = resolve; }))
+      .mockResolvedValue([scheduled]);
+    const { api, devicesApi } = fakeApis([], [device()], { list, schedule: vi.fn(async () => scheduled) });
+    render(<Jobs api={api} devicesApi={devicesApi} />);
+    expect(await screen.findByText('예약한 작업이 없습니다.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '새로 고침' })); // 응답이 걸린 채 남는다
+    fireEvent.change(screen.getByLabelText('프롬프트'), { target: { value: scheduled.prompt } });
+    fireEvent.click(screen.getByRole('button', { name: '예약' }));
+    expect(await screen.findByText(scheduled.prompt)).toBeTruthy();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    release([]);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(screen.getByText(scheduled.prompt)).toBeTruthy();
+    expect(screen.queryByText('예약한 작업이 없습니다.')).toBeNull();
+  });
+
+  it('실행 기록을 연 뒤 작업이 확인 필요로 바뀌면 기록을 다시 읽은 뒤에만 다시 실행할 수 있다', async () => {
+    const running = job({ status: 'running', attempt_count: 1 });
+    const review = { ...running, status: 'needs_review' as const, error_code: 'LEASE_LOST' };
+    const list = vi.fn().mockResolvedValueOnce([running]).mockResolvedValue([review]);
+    const attempt = (status: JobAttempt['status']): JobAttempt => ({
+      attempt_no: 1, status, device_name: '가짜 맥북', leased_at: '2026-12-12T00:00:00Z',
+      started_at: '2026-12-12T00:00:05Z', finished_at: status === 'running' ? null : '2026-12-12T00:05:00Z', error_code: status === 'lost' ? 'LEASE_LOST' : null,
+    });
+    let releaseSecond: (value: JobAttempt[]) => void = () => undefined;
+    const attempts = vi.fn()
+      .mockResolvedValueOnce([attempt('running')])
+      .mockImplementationOnce(() => new Promise<JobAttempt[]>(resolve => { releaseSecond = resolve; }));
+    const { api, devicesApi } = fakeApis([running], [device()], { list, attempts });
+    render(<Jobs api={api} devicesApi={devicesApi} pollMs={20} />);
+    fireEvent.click(await screen.findByRole('button', { name: '실행 기록' }));
+    expect(await screen.findByText(/1회 · 실행 중/)).toBeTruthy();
+    // 다음 주기에 확인 필요로 바뀐다. 앞서 읽은 기록(실행 중)으로는 다시 실행할 수 없다.
+    const again = await screen.findByRole('button', { name: '다시 실행' });
+    expect((again as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/1회 · 실행 중/)).toBeNull();
+    await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
+    releaseSecond([attempt('lost')]);
+    expect(await screen.findByText(/연결 끊김\(실행 여부 모름\)/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: '다시 실행' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('진행 중인 작업이 있을 때만 주기적으로 다시 읽는다', async () => {
     const quiet = fakeApis([job({ status: 'succeeded', attempt_count: 1 })]);
     render(<Jobs api={quiet.api} devicesApi={quiet.devicesApi} pollMs={20} />);

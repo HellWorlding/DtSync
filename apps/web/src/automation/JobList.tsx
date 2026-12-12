@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { describeJobsError, type JobAttempt, type JobsApi } from '../../../../packages/shared/src/automation/jobs';
 import { describeAgentJob, type AgentJob } from '../../../../packages/shared/src/automation/jobStatus';
 
@@ -16,12 +16,31 @@ function preview(text: string): string {
 
 function JobRow({ job, api, now, onChange }: { job: AgentJob; api: JobsApi; now: Date; onChange(job: AgentJob, notice?: string): void }) {
   const view = describeAgentJob(job, now, formatTime);
-  const [history, setHistory] = useState<JobAttempt[] | null>(null);
+  // 실행 기록은 읽은 시점의 시도 수·상태와 함께 둔다. 새 시도가 생기거나 확인 필요로 바뀌면 낡은 기록으로 본다.
+  const historyKey = `${job.attempt_count}:${job.status}`;
+  const [loaded, setLoaded] = useState<{ key: string; attempts: JobAttempt[] } | null>(null);
+  const history = loaded?.key === historyKey ? loaded.attempts : null;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // 확인 필요는 실행 여부를 모르므로, 실행 기록을 먼저 본 뒤에 다시 실행할 수 있다.
+  // 확인 필요는 실행 여부를 모르므로, 지금 시도까지 담은 실행 기록을 먼저 본 뒤에 다시 실행할 수 있다.
   const needsHistoryFirst = job.status === 'needs_review' && history === null;
+
+  async function loadHistory(key: string) {
+    setError(null);
+    try {
+      const attempts = await api.attempts(job.id);
+      setLoaded({ key, attempts });
+    } catch (cause) {
+      setError(describeJobsError(cause));
+    }
+  }
+
+  // 기록을 펼친 채 시도가 바뀌면 바로 다시 읽는다.
+  useEffect(() => {
+    if (open && loaded && loaded.key !== historyKey) void loadHistory(historyKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, historyKey, loaded?.key]);
 
   async function act(kind: 'cancel' | 'resume') {
     setBusy(true);
@@ -30,7 +49,7 @@ function JobRow({ job, api, now, onChange }: { job: AgentJob; api: JobsApi; now:
       const next = kind === 'cancel' ? await api.cancel(job.id) : await api.resume(job.id);
       const finished = kind === 'cancel' && (next.status === 'succeeded' || next.status === 'failed');
       onChange(next, finished ? '이미 끝난 작업이라 취소하지 않았습니다.' : undefined);
-      setHistory(null);
+      setLoaded(null);
       setOpen(false);
     } catch (cause) {
       setError(describeJobsError(cause));
@@ -42,12 +61,7 @@ function JobRow({ job, api, now, onChange }: { job: AgentJob; api: JobsApi; now:
   async function toggleHistory() {
     if (open) { setOpen(false); return; }
     setOpen(true);
-    setError(null);
-    try {
-      setHistory(await api.attempts(job.id));
-    } catch (cause) {
-      setError(describeJobsError(cause));
-    }
+    await loadHistory(historyKey);
   }
 
   return <li className={`job tone-${view.tone}`}>
