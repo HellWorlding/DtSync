@@ -50,3 +50,5 @@ jobs:
           echo "::add-mask::$DTSYNC_IT_SECRET_KEY"
           export DTSYNC_IT_REQUIRED=1
           npm run test:integration -w apps/web
+          # PR-08: 만료 작업과 finish_file이 같은 행을 두고 겨룰 때 먼저 잠근 쪽만 이기는지 두 연결로 확인한다.
+          DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/cleanup_race.sh

@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
     envPrefix: ENV_PREFIX,
     server: { host: '127.0.0.1', port: 5173, strictPort: true },
     test: {
-      include: ['src/**/*.test.{ts,tsx}'],
+      include: ['src/**/*.test.{ts,tsx}', '../../supabase/functions/**/*.test.ts'],
       environment: 'node',
     },
   };
