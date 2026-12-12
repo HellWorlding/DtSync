@@ -2,7 +2,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, parse, resolve } from 'node:path';
-import { loadConfig, saveConfig, type AgentConfig } from './config.js';
+import { loadConfig, saveConfig, withConfigLock, type AgentConfig } from './config.js';
 import { AgentError, credentials, type AgentDeps } from './pair.js';
 
 export class ProjectError extends Error {
@@ -28,17 +28,18 @@ export async function canonicalProjectPath(input: string, cwd: string, home = ho
 }
 
 export async function addProject(input: { path: string; alias?: string; cwd: string; home?: string }, deps: AgentDeps) {
-  const { config, secret, api } = await credentials(deps);
   const path = await canonicalProjectPath(input.path, input.cwd, input.home);
-  const existing = Object.entries(config.projects).find(([, project]) => project.path === path);
-  if (existing) throw new ProjectError('ALREADY_ADDED', `이미 '${existing[1].alias}'(으)로 등록된 폴더입니다.`);
-  const alias = (input.alias ?? basename(path)).trim();
-  const created = await api.addProject(config.device!.id, secret, alias);
-  // 서버 등록 사이에 다른 명령이 설정을 바꿨을 수 있으니 다시 읽어 합친다.
-  const latest = await loadConfig(deps.home);
-  latest.projects[created.id] = { alias: created.alias, path };
-  await saveConfig(deps.home, latest);
-  return { id: created.id, alias: created.alias, path };
+  // 설정 읽기·중복 검사·서버 등록·저장을 한 잠금 안에서 한다. 겹친 명령이 서로의 등록을 덮어쓰지 않는다.
+  return withConfigLock(deps.home, async () => {
+    const { config, secret, api } = await credentials(deps);
+    const existing = Object.entries(config.projects).find(([, project]) => project.path === path);
+    if (existing) throw new ProjectError('ALREADY_ADDED', `이미 '${existing[1].alias}'(으)로 등록된 폴더입니다.`);
+    const alias = (input.alias ?? basename(path)).trim();
+    const created = await api.addProject(config.device!.id, secret, alias);
+    config.projects[created.id] = { alias: created.alias, path };
+    await saveConfig(deps.home, config);
+    return { id: created.id, alias: created.alias, path };
+  });
 }
 
 function findLocal(config: AgentConfig, idOrAlias: string) {
@@ -46,14 +47,15 @@ function findLocal(config: AgentConfig, idOrAlias: string) {
 }
 
 export async function removeProject(idOrAlias: string, deps: AgentDeps) {
-  const { config, secret, api } = await credentials(deps);
-  const found = findLocal(config, idOrAlias);
-  if (!found) throw new ProjectError('UNKNOWN_PROJECT', `등록된 프로젝트가 아닙니다: ${idOrAlias}`);
-  await api.removeProject(config.device!.id, secret, found[0]);
-  const latest = await loadConfig(deps.home);
-  delete latest.projects[found[0]];
-  await saveConfig(deps.home, latest);
-  return { id: found[0], ...found[1] };
+  return withConfigLock(deps.home, async () => {
+    const { config, secret, api } = await credentials(deps);
+    const found = findLocal(config, idOrAlias);
+    if (!found) throw new ProjectError('UNKNOWN_PROJECT', `등록된 프로젝트가 아닙니다: ${idOrAlias}`);
+    await api.removeProject(config.device!.id, secret, found[0]);
+    delete config.projects[found[0]];
+    await saveConfig(deps.home, config);
+    return { id: found[0], ...found[1] };
+  });
 }
 
 export type ProjectState = 'ready' | 'missing-folder' | 'not-on-server' | 'not-on-this-mac';

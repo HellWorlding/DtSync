@@ -3,7 +3,7 @@
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AgentApiError, createAgentApi } from './api.js';
-import { agentHome, type AgentConfig } from './config.js';
+import { agentHome, ConfigBusyError, type AgentConfig } from './config.js';
 import { AgentError, pair, unpair, credentials, type AgentDeps } from './pair.js';
 import { addProject, listProjects, ProjectError, removeProject } from './projects.js';
 import { defaultStore } from './secrets.js';
@@ -88,7 +88,7 @@ export async function main(argv: string[], deps: AgentDeps, io: Io): Promise<num
     return command ? 2 : 0;
   } catch (error) {
     if (error instanceof AgentApiError) { io.err(API_MESSAGES[error.code] ?? API_MESSAGES.SERVER); return 1; }
-    if (error instanceof AgentError || error instanceof ProjectError) { io.err(error.message); return 1; }
+    if (error instanceof AgentError || error instanceof ProjectError || error instanceof ConfigBusyError) { io.err(error.message); return 1; }
     throw error;
   }
 }

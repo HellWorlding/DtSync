@@ -1,5 +1,5 @@
 // 실행기 설정 파일. 기기 ID·프로젝트 경로는 여기에, 기기 비밀은 SecretStore에 둔다.
-import { mkdir, readFile, rename, writeFile, chmod } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile, chmod, open, stat, unlink } from 'node:fs/promises';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,4 +48,66 @@ export async function saveConfig(home: string, config: AgentConfig): Promise<voi
   const temp = `${target}.${process.pid}.tmp`;
   await writeFile(temp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   await rename(temp, target);
+}
+
+export class ConfigBusyError extends Error {
+  readonly code = 'CONFIG_BUSY';
+  constructor() {
+    super('다른 dtsync-agent 명령이 설정을 바꾸는 중입니다. 잠시 뒤 다시 실행하세요.');
+  }
+}
+
+const LOCK = 'config.lock';
+
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * 설정을 읽고, 서버에 등록하고, 다시 쓰는 과정 전체를 다른 dtsync-agent 프로세스와 겹치지 않게 한다.
+ * 잠금 파일은 O_EXCL로 만들고, 만든 프로세스가 사라졌거나 너무 오래된 잠금은 지우고 다시 잡는다.
+ */
+export async function withConfigLock<T>(
+  home: string,
+  fn: () => Promise<T>,
+  options: { waitMs?: number; staleMs?: number; pollMs?: number } = {},
+): Promise<T> {
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  const path = join(home, LOCK);
+  const deadline = Date.now() + (options.waitMs ?? 15_000);
+  for (;;) {
+    try {
+      const handle = await open(path, 'wx', 0o600);
+      try {
+        await handle.writeFile(`${process.pid}\n`);
+      } finally {
+        await handle.close();
+      }
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const [owner, info] = await Promise.all([
+      readFile(path, 'utf8').catch(() => ''),
+      stat(path).catch(() => null),
+    ]);
+    const stale = info !== null && (Date.now() - info.mtimeMs > (options.staleMs ?? 120_000) || (owner.trim() !== '' && !processAlive(Number(owner.trim()))));
+    if (stale) {
+      await unlink(path).catch(() => undefined);
+      continue;
+    }
+    if (Date.now() >= deadline) throw new ConfigBusyError();
+    await new Promise(resolve => setTimeout(resolve, options.pollMs ?? 100));
+  }
+  try {
+    return await fn();
+  } finally {
+    await unlink(path).catch(() => undefined);
+  }
 }

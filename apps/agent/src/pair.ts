@@ -1,7 +1,7 @@
 // 웹에서 받은 등록 코드를 기기 자격증명으로 바꾸고, 로컬 등록을 지운다.
 import { hostname } from 'node:os';
 import type { AgentApi } from './api.js';
-import { loadConfig, saveConfig, type AgentConfig } from './config.js';
+import { loadConfig, saveConfig, withConfigLock, type AgentConfig } from './config.js';
 import type { SecretStore } from './secrets.js';
 
 export interface AgentDeps {
@@ -30,6 +30,10 @@ export function defaultDeviceName(): string {
 }
 
 export async function pair(input: { code: string; name?: string; url?: string; key?: string }, deps: AgentDeps) {
+  return withConfigLock(deps.home, () => pairLocked(input, deps));
+}
+
+async function pairLocked(input: { code: string; name?: string; url?: string; key?: string }, deps: AgentDeps) {
   const config = await loadConfig(deps.home);
   if (config.device) {
     throw new AgentError('ALREADY_PAIRED', `이미 '${config.device.name}'으로 등록되어 있습니다. 먼저 unpair 하세요.`);
@@ -56,6 +60,10 @@ export async function pair(input: { code: string; name?: string; url?: string; k
 
 /** 이 맥의 등록 정보를 지운다. 서버의 기기 해지는 웹에서 한다. */
 export async function unpair(deps: AgentDeps) {
+  return withConfigLock(deps.home, () => unpairLocked(deps));
+}
+
+async function unpairLocked(deps: AgentDeps) {
   const config = await loadConfig(deps.home);
   if (!config.device) return null;
   const device = config.device;
