@@ -125,6 +125,8 @@ begin
       continue;
     end if;
 
+    -- 계정 단위 잠금. 두 처리기가 같은 계정의 다른 작업을 동시에 잡아도 남은 예산을 한 번만 쓴다.
+    perform pg_advisory_xact_lock(hashtextextended('dtsync-summary-budget:' || job.owner_id::text, 0));
     select count(*) into used from private.summary_calls
     where owner_id = job.owner_id and started_at >= date_trunc('day', now());
     if used >= settings.daily_calls then

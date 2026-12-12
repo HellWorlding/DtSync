@@ -39,6 +39,8 @@
 - 검증: pgTAP `summary_worker.sql`(plan 7)은 로컬 Postgres와 CI에서, `summary_schedule.sql`(plan 3)은 CI에서 돈다. vitest `process.test.ts` 11건, `summary.test.tsx` 7건. 변형 검사로 호출 ID 검사 제거(완료·실패), 만료 임대 처리 제거, 예산 검사 제거, 재시도 상한 제거, 모든 실패 재대기, 출력 검증 생략, 529 분류 제거, 잘린 응답 허용이 각각 테스트에 걸리는 것을 확인했다.
 - 남은 일(운영): 함수 비밀 `ANTHROPIC_API_KEY`·`SUMMARY_MODEL`·`SUMMARY_SECRET`, Vault `dtsync_summary_secret`(같은 값), `supabase db push`, `process-summary` 배포, 웹 `VITE_SUMMARY_ENABLED=true`. 선정 모델과 요청당 비용은 실제 호출 뒤 이 문서에 적는다.
 
+- 리뷰 반영(Codex): 처리기는 작업을 한 번에 여럿 선점하지 않고 처리 직전에 하나씩 선점한다(임대 120초 > 호출 제한 60초). 앞 호출이 길어져 뒤 작업 임대가 먼저 끝나 결과가 버려지는 일을 막는다. 새 작업은 60초 시간 예산 안에서만 받고, 공급자가 바쁘다고 하면 그 호출에서 멈춘다. 하루 예산은 계정 단위 트랜잭션 잠금 뒤에 세어, 처리기 둘이 같은 계정을 동시에 선점해도 남은 예산을 한 번만 쓴다(`supabase/tests/race/summary_budget_race.sh`, 잠금을 빼면 호출 2건으로 실패).
+
 **리뷰에 남길 증거** · 선정 모델, 가상 원문의 품질과 요청당 비용. 자동 요약과 파일 분석은 별도 수요로 남긴다.
 
 [전체 PR 기획서](README.md) · [후속 기능 설계](../ROADMAP.md)

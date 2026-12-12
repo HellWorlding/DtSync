@@ -58,46 +58,63 @@ export function validateOutput(raw: unknown): SummaryOutput | null {
   return { title: cleanTitle, summary: cleanSummary, tags: cleanTags };
 }
 
-export async function processSummaries(deps: ProcessDeps, options: { limit?: number; leaseSeconds?: number } = {}): Promise<ProcessReport> {
+/**
+ * 작업을 하나씩 선점해 바로 처리한다. 한꺼번에 선점하면 앞 작업의 호출이 길어질 때 뒤 작업의 임대가 먼저 끝나
+ * 다음 정리 때 WORKER_LOST가 되고 결과가 버려지므로, 임대는 처리 직전에만 받는다(임대 120초 > 호출 제한 60초).
+ * timeBudgetMs가 지나면 새 작업을 받지 않는다. 공급자가 바쁘다고 하면 같은 호출에서 더 받지 않는다.
+ */
+export async function processSummaries(
+  deps: ProcessDeps,
+  options: { limit?: number; leaseSeconds?: number; timeBudgetMs?: number } = {},
+): Promise<ProcessReport> {
   const now = deps.now ?? Date.now;
   const report: ProcessReport = { claimed: 0, succeeded: 0, discarded: 0, failed: 0, requeued: 0 };
-  const jobs = await deps.rpc<ClaimedJob[]>('claim_summary_jobs', {
-    p_limit: options.limit ?? 5, p_lease_seconds: options.leaseSeconds ?? 120,
-  }) ?? [];
-  report.claimed = jobs.length;
-
-  for (const job of jobs) {
-    const started = now();
-    let result: ProviderResult;
-    try {
-      result = await deps.provider.summarize(job.body);
-    } catch {
-      // 공급자 어댑터 밖의 예외도 닿았는지 모르는 실패로 본다.
-      result = { kind: 'uncertain', code: 'UNCERTAIN' };
-    }
-    const latency = Math.max(0, Math.round(now() - started));
-
-    if (result.kind === 'ok') {
-      const output = validateOutput(result.output);
-      if (output) {
-        const recorded = await deps.rpc<boolean>('complete_summary_job', {
-          p_job_id: job.job_id, p_call_id: job.call_id, p_input_hash: job.input_hash, p_model_id: result.model_id,
-          p_title: output.title, p_summary: output.summary, p_tags: output.tags,
-          p_input_tokens: result.usage.input_tokens, p_output_tokens: result.usage.output_tokens, p_latency_ms: latency,
-        });
-        if (recorded) report.succeeded += 1; else report.discarded += 1;
-        continue;
-      }
-      result = { kind: 'bad-output', code: 'BAD_OUTPUT', model_id: result.model_id, usage: result.usage };
-    }
-
-    const usage = 'usage' in result ? result.usage : { input_tokens: null, output_tokens: null };
-    const modelId = 'model_id' in result ? result.model_id : deps.provider.modelId;
-    const status = await deps.rpc<string>('fail_summary_job', {
-      p_job_id: job.job_id, p_call_id: job.call_id, p_error_code: result.code, p_requeue: result.kind === 'busy',
-      p_model_id: modelId, p_input_tokens: usage.input_tokens, p_output_tokens: usage.output_tokens, p_latency_ms: latency,
-    });
-    if (status === 'queued') report.requeued += 1; else report.failed += 1;
+  const limit = options.limit ?? 5;
+  const begin = now();
+  while (report.claimed < limit && now() - begin < (options.timeBudgetMs ?? 60_000)) {
+    const claimed = await deps.rpc<ClaimedJob[]>('claim_summary_jobs', {
+      p_limit: 1, p_lease_seconds: options.leaseSeconds ?? 120,
+    }) ?? [];
+    const job = claimed[0];
+    if (!job) break;
+    report.claimed += 1;
+    if (await processOne(deps, job, report) === 'busy') break;
   }
   return report;
+}
+
+async function processOne(deps: ProcessDeps, job: ClaimedJob, report: ProcessReport): Promise<'busy' | 'done'> {
+  const now = deps.now ?? Date.now;
+  const started = now();
+  let result: ProviderResult;
+  try {
+    result = await deps.provider.summarize(job.body);
+  } catch {
+    // 공급자 어댑터 밖의 예외도 닿았는지 모르는 실패로 본다.
+    result = { kind: 'uncertain', code: 'UNCERTAIN' };
+  }
+  const latency = Math.max(0, Math.round(now() - started));
+
+  if (result.kind === 'ok') {
+    const output = validateOutput(result.output);
+    if (output) {
+      const recorded = await deps.rpc<boolean>('complete_summary_job', {
+        p_job_id: job.job_id, p_call_id: job.call_id, p_input_hash: job.input_hash, p_model_id: result.model_id,
+        p_title: output.title, p_summary: output.summary, p_tags: output.tags,
+        p_input_tokens: result.usage.input_tokens, p_output_tokens: result.usage.output_tokens, p_latency_ms: latency,
+      });
+      if (recorded) report.succeeded += 1; else report.discarded += 1;
+      return 'done';
+    }
+    result = { kind: 'bad-output', code: 'BAD_OUTPUT', model_id: result.model_id, usage: result.usage };
+  }
+
+  const usage = 'usage' in result ? result.usage : { input_tokens: null, output_tokens: null };
+  const modelId = 'model_id' in result ? result.model_id : deps.provider.modelId;
+  const status = await deps.rpc<string>('fail_summary_job', {
+    p_job_id: job.job_id, p_call_id: job.call_id, p_error_code: result.code, p_requeue: result.kind === 'busy',
+    p_model_id: modelId, p_input_tokens: usage.input_tokens, p_output_tokens: usage.output_tokens, p_latency_ms: latency,
+  });
+  if (status === 'queued') report.requeued += 1; else report.failed += 1;
+  return result.kind === 'busy' ? 'busy' : 'done';
 }

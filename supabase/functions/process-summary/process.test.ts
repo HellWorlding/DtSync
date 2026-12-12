@@ -97,14 +97,45 @@ describe('processSummaries', () => {
     const db = fakeDb([job('a', 1), job('b', 2), job('c', 3), job('d', 4)]);
     db.state.failStatus = 'queued';
     const report = await processSummaries(deps(db.rpc, [
-      { kind: 'busy', code: 'PROVIDER_BUSY' },
       { kind: 'rejected', code: 'PROVIDER_REJECTED' },
       { kind: 'refused', code: 'REFUSED', model_id: 'm', usage },
       { kind: 'uncertain', code: 'TIMEOUT' },
+      { kind: 'busy', code: 'PROVIDER_BUSY' },
     ]));
     const fails = db.calls.filter(call => call.name === 'fail_summary_job').map(call => [call.args.p_error_code, call.args.p_requeue]);
-    expect(fails).toEqual([['PROVIDER_BUSY', true], ['PROVIDER_REJECTED', false], ['REFUSED', false], ['TIMEOUT', false]]);
+    expect(fails).toEqual([['PROVIDER_REJECTED', false], ['REFUSED', false], ['TIMEOUT', false], ['PROVIDER_BUSY', true]]);
     expect(report).toMatchObject({ requeued: 1, failed: 3 });
+  });
+
+  it('작업을 하나씩 처리 직전에 선점한다(앞 호출이 길어도 뒤 작업 임대가 먼저 끝나지 않게)', async () => {
+    const db = fakeDb([job('a', 1), job('b', 2), job('c', 3)]);
+    const ok = (title: string): ProviderResult => ({ kind: 'ok', model_id: 'm', usage, output: { title, summary: '설명.', tags: [] } });
+    await processSummaries(deps(db.rpc, [ok('가'), ok('나'), ok('다')]), { leaseSeconds: 120 });
+    expect(db.calls.map(call => call.name)).toEqual([
+      'claim_summary_jobs', 'complete_summary_job', 'claim_summary_jobs', 'complete_summary_job',
+      'claim_summary_jobs', 'complete_summary_job', 'claim_summary_jobs',
+    ]);
+    expect(db.calls.filter(call => call.name === 'claim_summary_jobs').every(call => call.args.p_limit === 1 && call.args.p_lease_seconds === 120)).toBe(true);
+  });
+
+  it('시간 예산이 지나면 새 작업을 받지 않고, 공급자가 바쁘면 그 자리에서 멈춘다', async () => {
+    const slow = fakeDb([job('a', 1), job('b', 2), job('c', 3)]);
+    let clock = 0;
+    const seen: string[] = [];
+    const report = await processSummaries({
+      rpc: slow.rpc,
+      now: () => clock,
+      provider: { modelId: 'm', async summarize(body) { seen.push(body); clock += 50_000; return { kind: 'uncertain', code: 'TIMEOUT' }; } },
+    }, { timeBudgetMs: 90_000 });
+    expect(seen).toEqual(['a', 'b']);
+    expect(report.claimed).toBe(2);
+
+    const busy = fakeDb([job('a', 1), job('b', 2)]);
+    busy.state.failStatus = 'queued';
+    const seenBusy: string[] = [];
+    await processSummaries(deps(busy.rpc, [{ kind: 'busy', code: 'PROVIDER_BUSY' }], seenBusy));
+    expect(seenBusy).toEqual(['a']);
+    expect(busy.calls.filter(call => call.name === 'claim_summary_jobs')).toHaveLength(1);
   });
 
   it('공급자 어댑터가 던져도 다음 작업을 이어서 처리한다', async () => {
