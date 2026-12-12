@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
 
+// 계정 화면의 사용량(PR-23). 이 테스트들은 받은함만 보므로 가상 값으로 늘 성공시킨다.
+const USAGE = {
+  storage: { used: 0, limit: 1073741824 },
+  download: { used: 0, limit: 2147483648, resets_at: '2026-12-13T00:00:00Z' },
+  ai: { used: 0, limit: 20, resets_at: '2026-12-13T00:00:00Z' },
+};
+
 test('전송 응답 유실 후 초안과 요청 ID로 재시도하고 원문을 복사한다', async ({ page }) => {
   const user = { id: '00000000-0000-4000-8000-000000000001', email: 'one@example.test' };
   const bodies: Array<{ p_request_id: string; p_body: string }> = [];
@@ -20,6 +27,7 @@ test('전송 응답 유실 후 초안과 요청 ID로 재시도하고 원문을 
 
   await page.route('**/rest/v1/rpc/**', async route => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/get_usage')) return route.fulfill({ json: USAGE });
     if (path.endsWith('/send_text')) {
       bodies.push(route.request().postDataJSON());
       stored = true;
@@ -67,6 +75,7 @@ test('목록 응답이 늦게 도착해도 전송 실패 안내가 유지된다'
     user: { id: '00000000-0000-4000-8000-000000000001', email: 'one@example.test', aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' },
   } }));
   await page.route('**/rest/v1/rpc/**', async route => {
+    if (new URL(route.request().url()).pathname.endsWith('/get_usage')) return route.fulfill({ json: USAGE });
     if (new URL(route.request().url()).pathname.endsWith('/list_items')) {
       await listWait;
       return route.fulfill({ json: { items: [], next_cursor: null, revision: 0 } });
