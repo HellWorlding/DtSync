@@ -34,12 +34,19 @@ interface FakeOccurrence {
 function reminderServer(start = T0) {
   const base = fakeServer();
   const occurrences = new Map<string, FakeOccurrence>();
-  const state = { now: start, offline: false, revoked: false };
+  const state = { now: start, offline: false, revoked: false, refreshInvalid: false };
   const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
   const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
   const fail = (status: number, code: string, message: string) => json(status, { code, message, details: null, hint: null });
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
+    if (url.pathname === '/auth/v1/token') {
+      // 세션 새로 고침: 끊겼으면 연결 오류, 토큰이 무효면 400, 아니면 새 세션.
+      calls.push({ path: url.pathname, body: {} });
+      if (state.offline) throw new TypeError('Failed to fetch');
+      if (state.refreshInvalid) return json(400, { error: 'invalid_grant', error_description: 'Refresh Token Not Found', code: 'refresh_token_not_found' });
+      return json(200, fakeSession('user-a', 'user-a@example.test'));
+    }
     if (!['/rest/v1/rpc/reminder_target_due', '/rest/v1/rpc/reminder_act'].includes(url.pathname)) return base.fetch(input, init);
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     calls.push({ path: url.pathname, body });
@@ -294,6 +301,51 @@ describe('알람 띄우기', () => {
     expect(await reconcile(t.deps())).toBe('synced');
     expect([...t.chrome.notifications.keys()].sort()).toEqual([notificationId(OCC1, 1), notificationId(OCC2, 1)].sort());
     expect((await readDeliveryState(t.area)).error).toBeNull();
+  });
+
+  it('끊긴 동안 세션이 만료돼 새로 고치지 못해도 띄운 알람과 기록을 지우지 않고, 다시 연결되면 같은 건을 또 띄우지 않는다', async () => {
+    const t = setup();
+    await signedIn(t.area, 'user-a');
+    t.server.add(OCC1, T0);
+    expect(await reconcile(t.deps())).toBe('synced');
+    expect([...t.chrome.notifications.keys()]).toEqual([notificationId(OCC1, 1)]);
+    const shownBefore = (await readDeliveryState(t.area)).shown;
+    const created = t.chrome.api.notifications.create as unknown as { mock: { calls: unknown[] } };
+    const createdBefore = created.mock.calls.length;
+
+    // 저장된 세션이 만료됐고, 새로 고치는 요청은 연결 오류로 실패한다.
+    await t.area.set({ [AUTH_STORAGE_KEY]: JSON.stringify(fakeSession('user-a', 'user-a@example.test', -60)) });
+    t.server.state.offline = true;
+    // supabase-js는 연결 오류면 간격을 늘려 가며 30초 남짓 다시 시도한다. 그 대기만 앞당긴다.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const offline = reconcile(t.deps());
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await offline).toBe('offline');
+      expect([...t.chrome.notifications.keys()]).toEqual([notificationId(OCC1, 1)]);
+      expect((await readDeliveryState(t.area)).shown).toEqual(shownBefore);
+      const acted = actOnReminder({ ...t.deps(), requestSync: vi.fn(async () => undefined) }, OCC1, 1, 'done');
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await acted).toBe('offline');
+    } finally {
+      vi.useRealTimers();
+    }
+
+    t.server.state.offline = false;
+    expect(await reconcile(t.deps())).toBe('synced');
+    expect(created.mock.calls.length).toBe(createdBefore);
+    expect((await readDeliveryState(t.area)).shown).toEqual(shownBefore);
+  });
+
+  it('새로 고칠 토큰이 무효면 로그아웃으로 보고 띄운 알람을 닫는다', async () => {
+    const t = setup();
+    await signedIn(t.area, 'user-a');
+    t.server.add(OCC1, T0);
+    await reconcile(t.deps());
+    await t.area.set({ [AUTH_STORAGE_KEY]: JSON.stringify(fakeSession('user-a', 'user-a@example.test', -60)) });
+    t.server.state.refreshInvalid = true;
+    expect(await reconcile(t.deps())).toBe('signed-out');
+    expect([...t.chrome.notifications.keys()]).toEqual([]);
   });
 
   it('계정을 바꾸면 이전 계정의 알람을 닫는다', async () => {

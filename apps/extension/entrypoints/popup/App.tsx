@@ -3,8 +3,8 @@ import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { describeError, getText, listItems, sendText, type InboxItem } from '../../../../packages/shared/src/inbox/text';
 import { restoreSession, signOutExtension, type StorageArea } from '../../src/auth';
 import { ActiveReminders } from '../../src/reminders/ActiveReminders';
-import { DEFAULT_TARGET_NAME, describeRegisterError, MAX_TARGET_NAME, readRegistration, registerTarget,
-  type ReminderRegistration } from '../../src/reminders/register';
+import { DEFAULT_TARGET_NAME, describeRegisterError, MAX_TARGET_NAME, readRegistration, RegisterError, registerTarget,
+  type ReminderRegistration, verifyRegistration } from '../../src/reminders/register';
 
 export const RECENT_LIMIT = 10;
 const MAX_TEXT_BYTES = 131072;
@@ -202,7 +202,7 @@ function RecentInbox({ client, email, clipboard, webUrl, onSignOut, reminders }:
 }
 
 /**
- * 이 Chrome을 알람 받는 곳으로 등록한다. 열 때는 저장소만 읽고 서버는 부르지 않는다.
+ * 이 Chrome을 알람 받는 곳으로 등록한다. 열 때 저장소의 등록을 먼저 보이고, 서버에 해지 여부만 묻는다.
  * 이름 바꾸기·해제는 웹의 알람 화면에서 한다.
  */
 function ReminderSetup({ client, area, userId, webUrl, requestSync }: {
@@ -220,9 +220,18 @@ function ReminderSetup({ client, area, userId, webUrl, requestSync }: {
       if (!mounted.current) return;
       setRecord(found);
       if (found) setName(found.name);
+      if (!found?.targetId) return;
+      // 웹에서 해지한 설치면 기록을 지우고 다시 등록할 수 있게 한다.
+      void verifyRegistration(client, area, userId).then(({ revoked }) => {
+        if (!mounted.current || !revoked) return;
+        setRecord(null);
+        setError(describeRegisterError(new RegisterError('TARGET_UNAUTHORIZED')));
+        // 이 설치에 떠 있던 알람도 백그라운드가 정리하게 한다.
+        void requestSync().catch(() => undefined);
+      }, () => undefined);
     }, () => { if (mounted.current) setRecord(null); });
     return () => { mounted.current = false; };
-  }, [area, userId]);
+  }, [area, client, userId]);
 
   async function register() {
     if (busy) return;

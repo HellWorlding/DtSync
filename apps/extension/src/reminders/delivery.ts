@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { restoreSession, type StorageArea } from '../auth';
+import { checkSession, type StorageArea } from '../auth';
 import { readRegistration } from './register';
 
 /**
@@ -194,12 +194,18 @@ export function reconcile(deps: DeliveryDeps): Promise<SyncResult> {
 async function reconcileNow(deps: DeliveryDeps): Promise<SyncResult> {
   const now = deps.now();
   const state = await readDeliveryState(deps.area);
-  const session = await restoreSession(deps.client);
-  if (!session) {
+  const checked = await checkSession(deps.client);
+  if (checked.state === 'unavailable') {
+    // 세션을 새로 고치지 못했을 뿐 로그아웃한 것은 아니다. 띄운 것과 기록을 그대로 두어
+    // 다시 연결됐을 때 같은 (발생, 순번)을 또 띄우지 않는다.
+    await saveState(deps.area, { ...state, error: 'offline' });
+    return 'offline';
+  }
+  if (checked.state === 'signed-out') {
     await clearEverything(deps, state, emptyState());
     return 'signed-out';
   }
-  const userId = session.user.id;
+  const userId = checked.session.user.id;
   // 다른 계정이 띄운 알람은 이 계정에서 보이지 않게 닫는다.
   const mine = state.userId === userId ? state : { ...emptyState(), userId, shown: [] };
   if (mine !== state) await clearEverything(deps, state, mine);
@@ -315,9 +321,10 @@ export type ActResult = 'done' | 'snoozed' | 'stale' | 'not-due' | 'gone' | 'off
  */
 export async function actOnReminder(deps: Pick<DeliveryDeps, 'client' | 'area'> & { requestSync(): Promise<unknown> },
   occurrenceId: string, seq: number, action: 'done' | 'snooze'): Promise<ActResult> {
-  const session = await restoreSession(deps.client);
-  if (!session) return 'signed-out';
-  const registration = await readRegistration(deps.area, session.user.id);
+  const checked = await checkSession(deps.client);
+  if (checked.state === 'unavailable') return 'offline';
+  if (checked.state === 'signed-out') return 'signed-out';
+  const registration = await readRegistration(deps.area, checked.session.user.id);
   if (!registration?.targetId) return 'gone';
   const { data, error } = await deps.client.rpc('reminder_act', {
     p_target_id: registration.targetId, p_secret: registration.secret,

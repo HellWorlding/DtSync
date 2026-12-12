@@ -1,4 +1,4 @@
-import { createClient, type Session, type SupabaseClient, type SupportedStorage } from '@supabase/supabase-js';
+import { createClient, isAuthRetryableFetchError, type Session, type SupabaseClient, type SupportedStorage } from '@supabase/supabase-js';
 
 /** chrome.storage.local과 같은 모양. 테스트에서는 메모리로 바꾼다. */
 export interface StorageArea {
@@ -125,6 +125,28 @@ export async function restoreSession(client: Pick<SupabaseClient, 'auth'>): Prom
     return error ? null : data.session;
   } catch {
     return null;
+  }
+}
+
+export type SessionCheck =
+  | { state: 'signed-in'; session: Session }
+  | { state: 'signed-out' }
+  /** 저장된 세션은 있지만 지금은 새로 고칠 수 없다(오프라인·서버 오류). 로그아웃으로 보지 않는다. */
+  | { state: 'unavailable' };
+
+/**
+ * restoreSession과 같지만, 다시 시도하면 될 실패(연결 끊김·서버 5xx)를 로그아웃과 구분한다.
+ * supabase-js는 이런 실패에서 저장된 세션을 지우지 않으므로 다음 시도에서 이어서 쓸 수 있다.
+ */
+export async function checkSession(client: Pick<SupabaseClient, 'auth'>): Promise<SessionCheck> {
+  try {
+    const { data, error } = await client.auth.getSession();
+    if (data.session) return { state: 'signed-in', session: data.session };
+    if (error && isAuthRetryableFetchError(error)) return { state: 'unavailable' };
+    return { state: 'signed-out' };
+  } catch {
+    // 저장소를 읽지 못한 경우도 로그아웃으로 단정하지 않는다.
+    return { state: 'unavailable' };
   }
 }
 
