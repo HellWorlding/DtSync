@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { AUTH_STORAGE_KEY, createExtensionClient, type StorageArea } from '../src/auth';
 import { registrationKey } from '../src/reminders/register';
 import {
-  actOnReminder, MIN_ALARM_DELAY_MS, notificationId, occurrenceAlarm, parseOccurrenceKey, readDeliveryState, reconcile,
+  actOnReminder, MIN_ALARM_DELAY_MS, notificationId, occurrenceAlarm, openFromNotification, parseOccurrenceKey, readDeliveryState, reconcile,
   type ChromeReminderApi, type DeliveryDeps, type ReminderNotification,
 } from '../src/reminders/delivery';
 import { PERMISSION_GUIDE } from '../src/reminders/ActiveReminders';
@@ -97,6 +97,7 @@ function fakeChrome(permission: 'granted' | 'denied' = 'granted') {
     },
     windows: {
       create: vi.fn(async (options: { url: string }) => { const id = nextWindow++; windows.set(id, options.url); return { id }; }),
+      update: vi.fn(async (id: number) => { if (!windows.has(id)) throw new Error(`No window with id: ${id}.`); }),
       remove: vi.fn(async (id: number) => { windows.delete(id); }),
     },
     windowUrl: (occurrenceId, seq) => `chrome-extension://fake/reminder.html?occurrence=${occurrenceId}&seq=${seq}`,
@@ -212,6 +213,37 @@ describe('알람 띄우기', () => {
     expect(await screen.findByText(PERMISSION_GUIDE.mac)).toBeTruthy();
     expect(screen.getByText(PERMISSION_GUIDE.windows)).toBeTruthy();
     expect(screen.getByText('약 먹기')).toBeTruthy();
+  });
+
+  it('알림 본문을 눌러 연 창은 기록해 다시 눌러도 하나만 두고, 다른 곳에서 처리되면 알림과 함께 닫는다', async () => {
+    const t = setup();
+    await signedIn(t.area, 'user-a');
+    t.server.add(OCC1, T0 - MIN);
+    await reconcile(t.deps());
+    expect(await openFromNotification(t.deps(), OCC1, 1)).toBe('opened');
+    expect(await openFromNotification(t.deps(), OCC1, 1)).toBe('focused');
+    expect(t.chrome.api.windows.create).toHaveBeenCalledTimes(1);
+    const [windowId] = [...t.chrome.windows.keys()];
+    expect((await readDeliveryState(t.area)).shown).toMatchObject([{ occurrenceId: OCC1, seq: 1, via: 'notification', windowId }]);
+    // 동기화가 기록을 다시 써도 연 창은 남는다.
+    await reconcile(t.deps());
+    expect((await readDeliveryState(t.area)).shown[0]!.windowId).toBe(windowId);
+
+    // 사용자가 창을 닫은 뒤 다시 누르면 새로 연다.
+    t.chrome.windows.delete(windowId!);
+    expect(await openFromNotification(t.deps(), OCC1, 1)).toBe('opened');
+    expect(t.chrome.windows.size).toBe(1);
+
+    // 웹이나 다른 Chrome에서 완료하면 다음 동기화가 알림과 창을 모두 닫는다.
+    t.server.occurrences.get(OCC1)!.target = 'target-2';
+    await reconcile(t.deps());
+    expect(t.chrome.notifications.size).toBe(0);
+    expect(t.chrome.windows.size).toBe(0);
+
+    // 이미 처리한 건의 알림을 누르면 창을 열지 않고 알림만 닫는다.
+    expect(await openFromNotification(t.deps(), OCC1, 1)).toBe('stale');
+    expect(t.chrome.windows.size).toBe(0);
+    expect(t.chrome.api.notifications.clear).toHaveBeenCalledWith(notificationId(OCC1, 1));
   });
 
   it('절전·종료로 늦게 띄우는 알람은 놓친 알람으로 표시한다', async () => {

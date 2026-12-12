@@ -2,7 +2,7 @@ import { createExtensionClient } from '../src/auth';
 import { readConfig } from '../src/config';
 import { MENU_ID, registerMenus, sendSelection, showResult } from '../src/selection';
 import {
-  actOnReminder, OCCURRENCE_ALARM_PREFIX, parseOccurrenceKey, reconcile, SYNC_ALARM, SYNC_MESSAGE, SYNC_PERIOD_MINUTES,
+  actOnReminder, OCCURRENCE_ALARM_PREFIX, openFromNotification, parseOccurrenceKey, reconcile, SYNC_ALARM, SYNC_MESSAGE, SYNC_PERIOD_MINUTES,
   type DeliveryDeps,
 } from '../src/reminders/delivery';
 
@@ -24,6 +24,7 @@ function reminderDeps(): DeliveryDeps | null {
       },
       windows: {
         create: options => chrome.windows.create(options),
+        update: (id, info) => chrome.windows.update(id, info),
         remove: id => chrome.windows.remove(id),
       },
       windowUrl: (occurrenceId, seq) => chrome.runtime.getURL(`/reminder.html?occurrence=${encodeURIComponent(occurrenceId)}&seq=${seq}`),
@@ -86,13 +87,11 @@ export default defineBackground(() => {
     if (!key || !deps) return;
     void actOnReminder({ ...deps, requestSync: () => reconcile(deps) }, key.occurrenceId, key.seq, buttonIndex === 0 ? 'done' : 'snooze');
   });
-  // 알림 본문을 누르면 같은 건을 창으로 연다. 처리는 창이나 확장 팝업에서 한다.
+  // 알림 본문을 누르면 같은 건을 창으로 연다(이미 열었으면 앞으로). 연 창은 기록해 처리되면 동기화가 닫는다.
   chrome.notifications.onClicked.addListener(id => {
     const key = parseOccurrenceKey(id);
-    if (!key) return;
-    void chrome.windows.create({
-      url: chrome.runtime.getURL(`/reminder.html?occurrence=${encodeURIComponent(key.occurrenceId)}&seq=${key.seq}`),
-      type: 'popup', width: 380, height: 280, focused: true,
-    });
+    const deps = reminderDeps();
+    if (!key || !deps) return;
+    void openFromNotification(deps, key.occurrenceId, key.seq);
   });
 });

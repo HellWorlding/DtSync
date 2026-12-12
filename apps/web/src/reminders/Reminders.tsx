@@ -67,7 +67,9 @@ export function Reminders({ api, now: fixedNow }: { api: RemindersApi; now?: () 
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
     {targets === null ? <p role="status">알람을 불러오는 중입니다.</p> : <>
-      <TargetList api={api} targets={targets} onChange={next => { invalidate(); setTargets(next); }} onError={setError} onReload={() => void reload()} />
+      <TargetList api={api} targets={targets} onChange={next => { invalidate(); setTargets(next); }} onError={setError} onReload={() => void reload()}
+        reminderCount={id => reminders.filter(item => item.target_id === id && item.active).length}
+        onRevoked={target => setNotice(`‘${target.name}’ 설치를 해지했습니다.`)} />
       {targets.length > 0 && <>
         <h3>{editing ? `‘${editing.title}’ 고치기` : '새 알람'}</h3>
         <ReminderForm key={editing?.id ?? 'new'} api={api} targets={targets} editing={editing} now={clock()}
@@ -87,14 +89,17 @@ export function Reminders({ api, now: fixedNow }: { api: RemindersApi; now?: () 
 }
 
 /** 알람을 받을 Chrome 설치. 같은 계정에 여러 설치가 있으면 이름·등록 시각·마지막 확인으로 구별한다. */
-function TargetList({ api, targets, onChange, onError, onReload }: {
+function TargetList({ api, targets, onChange, onError, onReload, reminderCount, onRevoked }: {
   api: RemindersApi;
   targets: ReminderTarget[];
   onChange(targets: ReminderTarget[]): void;
   onError(message: string | null): void;
   onReload(): void;
+  reminderCount(targetId: string): number;
+  onRevoked(target: ReminderTarget): void;
 }) {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [revoking, setRevoking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   if (targets.length === 0) {
@@ -125,6 +130,24 @@ function TargetList({ api, targets, onChange, onError, onReload }: {
     }
   }
 
+  // 해지한 설치는 목록과 등록 한도(10개)에서 빠진다. 그 설치로 정한 알람은 남지만 더 울리지 않는다.
+  async function revoke(target: ReminderTarget) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.revokeTarget(target.id);
+      setRevoking(null);
+      onChange(targets.filter(item => item.id !== target.id));
+      onError(null);
+      onRevoked(target);
+      onReload();
+    } catch (cause) {
+      onError(describeRemindersError(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <div className="reminder-targets">
     <div className="reminder-toolbar"><h3>알람 받을 Chrome</h3>
       <button type="button" className="secondary" onClick={onReload}>새로 고침</button></div>
@@ -142,7 +165,16 @@ function TargetList({ api, targets, onChange, onError, onReload }: {
             <span className="reminder-detail">등록 {shortDateTime(target.created_at)} · {target.last_seen_at
               ? `마지막 확인 ${shortDateTime(target.last_seen_at)}` : '아직 알람을 확인하지 않음'}</span>
             <button type="button" className="link" onClick={() => setRenaming({ id: target.id, name: target.name })}
-              aria-label={`${target.name} 이름 바꾸기`}>이름 바꾸기</button>
+              aria-label={`${target.name} 이름 바꾸기`} disabled={busy}>이름 바꾸기</button>
+            <button type="button" className="link" onClick={() => setRevoking(target.id)}
+              aria-label={`${target.name} 해지`} disabled={busy}>해지</button>
+            {revoking === target.id && <div className="target-revoke" role="group" aria-label={`${target.name} 해지 확인`}>
+              <p>이 Chrome에서 더는 알람을 받지 않습니다.{reminderCount(target.id) > 0
+                ? ` 이 Chrome으로 정한 켜진 알람 ${reminderCount(target.id)}개는 울리지 않으니 다른 Chrome으로 옮겨 주세요.` : ''}
+                {' '}다시 받으려면 그 Chrome의 확장 팝업에서 다시 등록하면 됩니다.</p>
+              <button type="button" className="danger" onClick={() => void revoke(target)} disabled={busy}>해지</button>
+              <button type="button" className="secondary" onClick={() => setRevoking(null)} disabled={busy}>취소</button>
+            </div>}
           </>}
       </li>)}
     </ul>

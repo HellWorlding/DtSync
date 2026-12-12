@@ -49,6 +49,7 @@ export interface ShownReminder {
   timeZone: string;
   late: boolean;
   via: Delivery;
+  /** 이 발생을 띄운 창. 창으로 받는 알람이거나, 알림 본문을 눌러 연 창이다. */
   windowId: number | null;
 }
 
@@ -84,6 +85,8 @@ export interface ChromeReminderApi {
   };
   windows: {
     create(options: { url: string; type: 'popup'; width: number; height: number; focused: boolean }): Promise<{ id?: number } | undefined>;
+    /** 이미 연 창을 앞으로 가져온다. 사용자가 닫은 창이면 실패한다. */
+    update(id: number, info: { focused: true }): Promise<unknown>;
     remove(id: number): Promise<void>;
   };
   /** 알람 창 주소. chrome.runtime.getURL('/reminder.html?…') */
@@ -129,12 +132,15 @@ export function formatFireTime(iso: string, timeZone: string): string {
   return `${part('month')}월 ${part('day')}일 (${part('weekday')}) ${part('hour')}:${part('minute')}`;
 }
 
+const WINDOW_OPTIONS = { type: 'popup', width: 380, height: 280, focused: true } as const;
+
 async function closeDisplay(deps: DeliveryDeps, shown: ShownReminder) {
-  try {
-    if (shown.via === 'notification') await deps.chrome.notifications.clear(notificationId(shown.occurrenceId, shown.seq));
-    else if (shown.windowId !== null) await deps.chrome.windows.remove(shown.windowId);
-  } catch {
-    // 사용자가 이미 닫은 창·알림이다.
+  // 알림으로 띄운 건도 본문을 눌러 창을 열었을 수 있으므로 알림과 창을 모두 닫는다.
+  if (shown.via === 'notification') {
+    try { await deps.chrome.notifications.clear(notificationId(shown.occurrenceId, shown.seq)); } catch { /* 이미 닫힘 */ }
+  }
+  if (shown.windowId !== null) {
+    try { await deps.chrome.windows.remove(shown.windowId); } catch { /* 사용자가 이미 닫은 창 */ }
   }
 }
 
@@ -150,9 +156,7 @@ async function openDisplay(deps: DeliveryDeps, shown: ShownReminder): Promise<Sh
     });
     return shown;
   }
-  const created = await deps.chrome.windows.create({
-    url: deps.chrome.windowUrl(shown.occurrenceId, shown.seq), type: 'popup', width: 380, height: 280, focused: true,
-  });
+  const created = await deps.chrome.windows.create({ url: deps.chrome.windowUrl(shown.occurrenceId, shown.seq), ...WINDOW_OPTIONS });
   return { ...shown, windowId: created?.id ?? null };
 }
 
@@ -267,6 +271,40 @@ async function reconcileNow(deps: DeliveryDeps): Promise<SyncResult> {
   }
   await saveState(deps.area, { userId, shown: shownList, permission, syncedAt: now, error: null });
   return 'synced';
+}
+
+export type OpenResult = 'opened' | 'focused' | 'stale';
+
+/**
+ * 알림 본문을 누르면 그 발생 건의 창을 연다. 연 창은 띄운 기록에 남겨, 완료·연기·삭제·이동 때 동기화가 함께 닫는다.
+ * 이미 연 창이 있으면 새로 열지 않고 앞으로 가져온다. 지금 띄운 건이 아닌(이미 처리한) 알림이면 알림만 닫는다.
+ */
+export function openFromNotification(deps: Pick<DeliveryDeps, 'area' | 'chrome'>, occurrenceId: string, seq: number): Promise<OpenResult> {
+  return serialized(async () => {
+    const state = await readDeliveryState(deps.area);
+    const shown = state.shown.find(item => item.occurrenceId === occurrenceId && item.seq === seq);
+    if (!shown) {
+      try { await deps.chrome.notifications.clear(notificationId(occurrenceId, seq)); } catch { /* 이미 닫힘 */ }
+      return 'stale';
+    }
+    if (shown.windowId !== null) {
+      try {
+        await deps.chrome.windows.update(shown.windowId, { focused: true });
+        return 'focused';
+      } catch {
+        // 사용자가 닫은 창이다. 새로 연다.
+      }
+    }
+    const created = await deps.chrome.windows.create({ url: deps.chrome.windowUrl(occurrenceId, seq), ...WINDOW_OPTIONS });
+    const windowId = created?.id ?? null;
+    // 창을 여는 동안 바뀐 기록을 덮지 않도록 다시 읽고 이 건만 고친다.
+    const latest = await readDeliveryState(deps.area);
+    await saveState(deps.area, {
+      ...latest,
+      shown: latest.shown.map(item => item.occurrenceId === occurrenceId && item.seq === seq ? { ...item, windowId } : item),
+    });
+    return 'opened';
+  });
 }
 
 export type ActResult = 'done' | 'snoozed' | 'stale' | 'not-due' | 'gone' | 'offline' | 'signed-out';
