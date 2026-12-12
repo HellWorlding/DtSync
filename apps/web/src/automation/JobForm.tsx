@@ -7,7 +7,8 @@ const newRequestId = () => crypto.randomUUID();
 
 /**
  * 맥·프로젝트·프롬프트·시각을 골라 예약한다.
- * 요청 ID는 성공할 때까지 바꾸지 않아, 두 번 누르거나 연결이 끊긴 뒤 다시 보내도 한 건만 생긴다.
+ * 요청 ID는 같은 입력을 다시 보내는 동안만 유지해, 두 번 누르거나 연결이 끊긴 뒤 다시 보내도 한 건만 생긴다.
+ * 실패한 뒤 맥·프로젝트·프롬프트·시각 중 하나라도 바꾸면 새 요청이므로 새 ID를 쓴다(같은 ID면 서버가 앞의 예약을 돌려준다).
  */
 export function JobForm({ api, devices, onScheduled }: { api: JobsApi; devices: AgentDevice[]; onScheduled(job: AgentJob): void }) {
   const usable = devices.filter(device => !device.revoked_at && device.projects.length > 0);
@@ -16,7 +17,7 @@ export function JobForm({ api, devices, onScheduled }: { api: JobsApi; devices: 
   const [prompt, setPrompt] = useState('');
   const [when, setWhen] = useState<'now' | 'later'>('now');
   const [at, setAt] = useState('');
-  const [requestId, setRequestId] = useState(newRequestId);
+  const [pending, setPending] = useState<{ key: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,6 +41,9 @@ export function JobForm({ api, devices, onScheduled }: { api: JobsApi; devices: 
       if (!notBefore) { setError('실행 시각을 골라 주세요.'); return; }
       if (Date.parse(notBefore) <= Date.now()) { setError('지난 시각입니다. 지금 실행하려면 ‘바로’를 고르세요.'); return; }
     }
+    const key = JSON.stringify([device.id, project.id, prompt, notBefore]);
+    const requestId = pending?.key === key ? pending.id : newRequestId();
+    setPending({ key, id: requestId });
     setBusy(true);
     try {
       const job = await api.schedule({ requestId, deviceId: device.id, projectId: project.id, prompt, notBefore });
@@ -47,7 +51,7 @@ export function JobForm({ api, devices, onScheduled }: { api: JobsApi; devices: 
       setPrompt('');
       setAt('');
       setWhen('now');
-      setRequestId(newRequestId());
+      setPending(null);
     } catch (cause) {
       setError(describeJobsError(cause));
     } finally {

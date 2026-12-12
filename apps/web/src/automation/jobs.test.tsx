@@ -72,6 +72,35 @@ describe('예약 작업', () => {
     expect(ids[2]).not.toBe(ids[0]);
   });
 
+  it('실패한 뒤 입력을 바꿔 보내면 새 요청 ID를 쓴다(앞의 예약이 대신 돌아오지 않게)', async () => {
+    const schedule = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(async input => job({ prompt: input.prompt }));
+    const { api, devicesApi } = fakeApis([], [device()], { schedule });
+    render(<Jobs api={api} devicesApi={devicesApi} />);
+    await screen.findByText('예약한 작업이 없습니다.');
+    fireEvent.change(screen.getByLabelText('프롬프트'), { target: { value: '첫 요청' } });
+    fireEvent.click(screen.getByRole('button', { name: '예약' }));
+    await waitFor(() => expect(schedule).toHaveBeenCalledTimes(1));
+    await screen.findByText(/연결을 확인하고/);
+    fireEvent.change(screen.getByLabelText('프롬프트'), { target: { value: '고친 요청' } });
+    fireEvent.click(screen.getByRole('button', { name: '예약' }));
+    await waitFor(() => expect(schedule).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect((screen.getByRole('button', { name: '예약' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText('프로젝트'), { target: { value: 'project-2' } });
+    fireEvent.click(screen.getByRole('button', { name: '예약' }));
+    await waitFor(() => expect(schedule).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect((screen.getByRole('button', { name: '예약' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: '예약' }));
+    await screen.findByText('예약했습니다.');
+    const ids = schedule.mock.calls.map(call => call[0].requestId);
+    expect(new Set(ids.slice(0, 3)).size).toBe(3);
+    expect(ids[3]).toBe(ids[2]);
+    expect(schedule.mock.calls[3][0]).toMatchObject({ projectId: 'project-2', prompt: '고친 요청' });
+  });
+
   it('누르는 동안에는 다시 보내지 않는다', async () => {
     let release!: (value: AgentJob) => void;
     const schedule = vi.fn(() => new Promise<AgentJob>(resolve => { release = resolve; }));
