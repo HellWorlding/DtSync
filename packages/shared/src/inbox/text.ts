@@ -43,6 +43,9 @@ export function describeError(error: unknown): string {
   if (message.includes('ITEM_DELETED')) return '이미 삭제된 전송입니다. 내용을 수정한 뒤 다시 보내 주세요.';
   if (message.includes('BODY_TOO_LARGE')) return '텍스트는 128 KiB까지 보낼 수 있습니다.';
   if (message.includes('SOURCE_LABEL_TOO_LONG')) return '기기 이름은 80자까지 쓸 수 있습니다.';
+  if (message.includes('FILE_TOO_LARGE')) return '파일은 20 MiB까지 보낼 수 있습니다.';
+  if (message.includes('FILE_SIZE_MISMATCH')) return '업로드한 파일 크기가 예약과 다릅니다. 파일을 다시 보내 주세요.';
+  if (message.includes('EMPTY_FILE_NAME') || message.includes('FILE_NAME_TOO_LONG')) return '파일 이름은 1~255자여야 합니다.';
   if (message.includes('EMPTY_BODY')) return '보낼 내용을 입력해 주세요.';
   return '요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.';
 }
