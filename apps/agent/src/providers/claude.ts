@@ -54,9 +54,11 @@ export function cliEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 const LIMIT = /usage limit|rate limit|hit your limit|limit reached|limit will reset|resets at/i;
 const AUTH = /invalid api key|please run \/login|oauth token (has )?expired|not logged in|authentication (failed|error)|unauthori[sz]ed/i;
 
+/** 서버 한도(char_length 2000)에 맞춰 코드 포인트로 자른다. UTF-16 단위로 자르면 이모지가 반으로 갈려 JSON이 거부된다. */
 function clip(text: string): string {
   const trimmed = text.trim();
-  return trimmed.length > 2000 ? `${trimmed.slice(0, 1999)}…` : trimmed;
+  const chars = Array.from(trimmed);
+  return chars.length > 2000 ? `${chars.slice(0, 1999).join('')}…` : trimmed;
 }
 
 /** "...|1767225600" 모양의 초 단위 시각만 믿는다. 그 밖의 문장("3pm에 풀림")은 시간대를 알 수 없어 쓰지 않는다. */
@@ -113,7 +115,6 @@ export function runClaude(run: CliRun): Promise<CliResult> {
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
-    let killTimer: NodeJS.Timeout | undefined;
     const stop = (reason: 'timeout' | 'aborted') => {
       if (stopped || settled) return;
       stopped = reason;
@@ -121,8 +122,7 @@ export function runClaude(run: CliRun): Promise<CliResult> {
         try { if (child.pid) process.kill(-child.pid, signal); } catch { /* 이미 끝남 */ }
       };
       signalGroup('SIGTERM');
-      killTimer = setTimeout(() => signalGroup('SIGKILL'), run.killGraceMs ?? 5000);
-      killTimer.unref();
+      setTimeout(() => signalGroup('SIGKILL'), run.killGraceMs ?? 5000).unref();
     };
     const timer = setTimeout(() => stop('timeout'), run.timeoutMs);
     const onAbort = () => stop('aborted');
@@ -131,7 +131,8 @@ export function runClaude(run: CliRun): Promise<CliResult> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
+      // killTimer는 지우지 않는다. 부모 CLI가 먼저 끝나도 SIGTERM을 무시한 자손이 남아 있을 수 있어
+      // 유예가 지나면 그룹 전체에 SIGKILL을 보낸다(그룹이 이미 없으면 아무 일도 없다).
       run.signal.removeEventListener('abort', onAbort);
       resolve(result);
     };
