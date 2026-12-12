@@ -81,12 +81,12 @@ function fakeServer(options: {
 }
 
 function openPopup(area: StorageArea, server: ReturnType<typeof fakeServer>, extra: {
-  connect?: () => Promise<never>; clipboard?: Pick<Clipboard, 'writeText'>;
+  openConnect?: () => void; clipboard?: Pick<Clipboard, 'writeText'>;
 } = {}) {
   const client = createExtensionClient(URL_BASE, KEY, area, { fetch: server.fetch, autoRefreshToken: false });
   const clipboard = extra.clipboard ?? { writeText: vi.fn(async () => undefined) };
   render(<Popup client={client} clipboard={clipboard} webUrl={WEB}
-    connect={extra.connect ?? (() => Promise.reject(new ConnectError('cancelled')))} />);
+    openConnect={extra.openConnect ?? vi.fn()} />);
   return { client, clipboard };
 }
 
@@ -107,6 +107,13 @@ describe('팝업 세션', () => {
     const list = reopened.calls.find(call => call.path === '/rest/v1/rpc/list_items')!;
     expect(list.token).toBe('access-user-a');
     expect(list.body).toEqual({ p_q: null, p_cursor: null, p_limit: RECENT_LIMIT });
+  });
+
+  it('로그인하지 않았으면 웹에서 연결을 눌러 연결 탭을 연다', async () => {
+    const openConnect = vi.fn();
+    openPopup(memoryArea(), fakeServer(), { openConnect });
+    fireEvent.click(await screen.findByRole('button', { name: '웹에서 연결' }));
+    expect(openConnect).toHaveBeenCalledTimes(1);
   });
 
   it('만료된 세션을 새로 고칠 수 없으면 저장소를 비우고 목록을 읽지 않는다', async () => {
