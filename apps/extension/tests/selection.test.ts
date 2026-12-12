@@ -96,6 +96,31 @@ describe('선택 텍스트 보내기', () => {
     expect(new Set(ids).size).toBe(3);
   });
 
+  it('겹친 전송에서 먼저 끝난 성공이 다른 선택의 재시도 기록을 지우지 않는다', async () => {
+    const server = fakeServer({ failOnce: ['가상 선택 B'] });
+    const area = await signedIn();
+    const [a, b] = await Promise.all([run(area, server, '가상 선택 A'), run(area, server, '가상 선택 B')]);
+    expect(a).toMatchObject({ ok: true });
+    expect(b).toMatchObject({ ok: false, reason: 'send' });
+    expect(await run(area, server, '가상 선택 B')).toMatchObject({ ok: true });
+    const [idA, idB1, idB2] = sends(server).map(body => body.p_request_id);
+    expect(idB1).toBe(idB2);
+    expect(idA).not.toBe(idB1);
+    expect(area.data.has(PENDING_KEY)).toBe(false);
+  });
+
+  it('겹친 전송이 함께 실패해도 각자 같은 요청 ID로 다시 보낸다', async () => {
+    const server = fakeServer({ failOnce: ['가상 선택 A', '가상 선택 B'] });
+    const area = await signedIn();
+    await Promise.all([run(area, server, '가상 선택 A'), run(area, server, '가상 선택 B')]);
+    await run(area, server, '가상 선택 A');
+    await run(area, server, '가상 선택 B');
+    const byBody = (text: string) => sends(server).filter(body => body.p_body === text).map(body => body.p_request_id);
+    expect(new Set(byBody('가상 선택 A')).size).toBe(1);
+    expect(new Set(byBody('가상 선택 B')).size).toBe(1);
+    expect(byBody('가상 선택 A')).toHaveLength(2);
+  });
+
   it('오래된 실패나 다른 계정의 실패는 이어 쓰지 않는다', async () => {
     let clock = 1_000_000;
     const server = fakeServer({ sendFailures: 1 });

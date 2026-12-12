@@ -35,8 +35,24 @@ export interface SelectionDeps {
   newId?: () => string;
 }
 
-/** 우클릭 메뉴로 받은 선택 텍스트를 그대로 보낸다. 앞뒤 공백도 바꾸지 않는다. */
-export async function sendSelection(deps: SelectionDeps): Promise<ActionResult> {
+/** 아직 성공을 확인하지 못한 선택을 이 개수까지 기억한다. */
+const MAX_PENDING = 20;
+let queue: Promise<unknown> = Promise.resolve();
+
+/** 우클릭 메뉴로 받은 선택 텍스트를 그대로 보낸다. 앞뒤 공백도 바꾸지 않는다.
+ * 클릭이 겹쳐도 한 번에 하나씩 보내, 재시도 기록을 읽고 고치는 일이 서로 섞이지 않게 한다. */
+export function sendSelection(deps: SelectionDeps): Promise<ActionResult> {
+  const run = queue.then(() => sendOne(deps));
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+function pendingList(value: unknown): PendingSelection[] {
+  if (Array.isArray(value)) return value as PendingSelection[];
+  return value && typeof value === 'object' ? [value as PendingSelection] : [];
+}
+
+async function sendOne(deps: SelectionDeps): Promise<ActionResult> {
   const now = deps.now ?? Date.now;
   const body = deps.selectionText ?? '';
   if (!/\S/.test(body)) return { ok: false, reason: 'empty', message: '선택한 텍스트가 없습니다.' };
@@ -50,20 +66,26 @@ export async function sendSelection(deps: SelectionDeps): Promise<ActionResult> 
   }
 
   // 같은 계정이 방금 실패한 같은 선택을 다시 보내면 같은 요청 ID로 중복 저장을 막는다.
-  const stored = (await deps.area.get(PENDING_KEY))[PENDING_KEY] as PendingSelection | undefined;
-  const reuse = stored && stored.userId === session.user.id && stored.body === body && now() - stored.at < RETRY_WINDOW_MS;
+  // 선택마다 따로 기억하므로, 다른 선택이 성공해도 이 선택의 재시도 기록은 남는다.
+  const fresh = pendingList((await deps.area.get(PENDING_KEY))[PENDING_KEY])
+    .filter(entry => now() - entry.at < RETRY_WINDOW_MS);
+  const match = fresh.find(entry => entry.userId === session.user.id && entry.body === body);
   const pending: PendingSelection = {
     userId: session.user.id, body, at: now(),
-    requestId: reuse ? stored.requestId : (deps.newId ?? (() => crypto.randomUUID()))(),
+    requestId: match ? match.requestId : (deps.newId ?? (() => crypto.randomUUID()))(),
   };
-  await deps.area.set({ [PENDING_KEY]: pending });
+  const others = fresh.filter(entry => entry !== match);
+  await deps.area.set({ [PENDING_KEY]: [...others.slice(-(MAX_PENDING - 1)), pending] });
 
   try {
     await sendText(deps.client as SupabaseClient, pending.requestId, body, SOURCE_LABEL);
   } catch (error) {
     return { ok: false, reason: 'send', message: describeError(error) };
   }
-  await deps.area.remove(PENDING_KEY);
+  const left = pendingList((await deps.area.get(PENDING_KEY))[PENDING_KEY])
+    .filter(entry => entry.requestId !== pending.requestId);
+  if (left.length) await deps.area.set({ [PENDING_KEY]: left });
+  else await deps.area.remove(PENDING_KEY);
   return { ok: true, message: '선택한 텍스트를 보냈습니다.' };
 }
 
