@@ -4,6 +4,7 @@ import {
   beginFile, finishFile, isDuplicateObjectError,
   type FileRequest,
 } from '../../../../packages/shared/src/inbox/files';
+import { cancelFile } from '../../../../packages/shared/src/inbox/usage';
 import type { FileReservation, FinishedFile } from '../../../../packages/shared/src/inbox/types';
 import type { UrlStorage } from 'tus-js-client';
 import { uploadResumable } from './resumable';
@@ -17,6 +18,8 @@ export interface ByteSink {
 export interface FileTransport {
   begin(request: FileRequest): Promise<FileReservation>;
   finish(id: string): Promise<FinishedFile>;
+  /** 그만둔 업로드의 예약을 돌려준다(cancel_file). ready면 아무것도 바꾸지 않는다. */
+  cancel(id: string): Promise<void>;
   uploadSmall(objectKey: string, file: Blob, contentType: string | null, sink: ByteSink): Promise<void>;
   uploadResumable(objectKey: string, file: Blob, contentType: string | null, sink: ByteSink): Promise<void>;
 }
@@ -32,6 +35,8 @@ export interface PendingFile {
    * 기기 이름을 바꿔도 같은 값으로 보내야 REQUEST_CONFLICT가 나지 않는다.
    */
   sourceLabel?: string | null;
+  /** begin_file이 돌려준 항목 ID. 보내기를 그만두면 이 예약을 돌려준다. */
+  reservationId?: string;
 }
 
 export interface SendFileOptions {
@@ -89,6 +94,7 @@ export async function sendFile(transport: FileTransport, pending: PendingFile, o
     mediaType,
   }), signal);
   if (reservation.state === 'deleted' || !reservation.object_key) throw new Error('ITEM_DELETED');
+  pending.reservationId = reservation.id;
   if (reservation.state === 'ready' || pending.uploadStarted) {
     const known = await guard(transport.finish(reservation.id), signal);
     if (known.state !== 'pending') return ensureReady(known);
@@ -148,6 +154,7 @@ export function createSupabaseTransport(client: SupabaseClient, options: Supabas
   return {
     begin: (request) => beginFile(client, request),
     finish: (id) => finishFile(client, id),
+    cancel: async (id) => { await cancelFile(client, id); },
     // supabase-js 업로드는 중단 신호를 받지 않으므로 같은 표준 업로드 주소에 직접 보낸다.
     // 로그아웃·계정 전환으로 묶음을 닫으면 요청 자체가 끊겨 늦은 객체가 생기지 않는다.
     async uploadSmall(objectKey, file, contentType, sink) {

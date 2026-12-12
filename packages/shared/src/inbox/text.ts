@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { formatResetTime, formatUsageBytes, limitDetailOf } from './usage';
 import type { InboxCursor, InboxItemDetail, InboxItemSummary, InboxPage, SentText } from './types';
 
 export type { InboxItemDetail, InboxPage } from './types';
@@ -42,6 +43,19 @@ export async function deleteItem(client: SupabaseClient, id: string): Promise<vo
 export function describeError(error: unknown): string {
   const message = typeof error === 'object' && error !== null && 'message' in error
     ? String(error.message) : '';
+  if (message.includes('STORAGE_LIMIT')) {
+    const detail = limitDetailOf(error);
+    const left = detail ? Math.max(detail.limit - detail.used, 0) : null;
+    return left === null
+      ? '저장 공간 한도를 넘습니다. 지난 항목을 지운 뒤 다시 보내 주세요.'
+      : `저장 공간이 ${formatUsageBytes(left)}만 남아 보낼 수 없습니다. 지난 항목을 지운 뒤 다시 보내 주세요.`;
+  }
+  if (message.includes('DOWNLOAD_LIMIT')) {
+    const resetsAt = limitDetailOf(error)?.resets_at;
+    return resetsAt
+      ? `오늘 받을 수 있는 양을 다 썼습니다. ${formatResetTime(resetsAt)}부터 다시 받을 수 있습니다.`
+      : '오늘 받을 수 있는 양을 다 썼습니다. 내일 다시 받아 주세요.';
+  }
   if (message.includes('REQUEST_CONFLICT')) return '이 전송 요청이 다른 내용과 충돌했습니다. 내용을 수정한 뒤 다시 보내 주세요.';
   if (message.includes('NOT_FOUND')) return '항목을 찾을 수 없습니다. 목록을 새로고침해 주세요.';
   if (message.includes('JWT') || message.includes('UNAUTHENTICATED')) return '로그인이 만료되었습니다. 다시 로그인해 주세요.';

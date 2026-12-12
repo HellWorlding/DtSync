@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { authorizeDownload } from './usage';
 import type { FileReservation, FinishedFile, InboxItemDetail } from './types';
 
 /** 비공개 파일 버킷. 객체 경로는 서버가 정한 owner_id/item_id 이다. */
@@ -39,12 +40,16 @@ export async function finishFile(client: SupabaseClient, id: string): Promise<Fi
   return data as FinishedFile;
 }
 
-/** ready 항목의 원본 바이트를 사용자 토큰으로 받아 원래 이름과 함께 돌려준다. */
+/**
+ * ready 항목의 원본 바이트를 사용자 토큰으로 받아 원래 이름과 함께 돌려준다.
+ * 먼저 authorize_download로 하루 받기 양을 기록하고 짧은 허가를 받는다. 허가 없이는 Storage가 읽기를 거절한다.
+ */
 export async function downloadFile(
   client: SupabaseClient,
-  item: Pick<InboxItemDetail, 'object_key' | 'original_name'>,
+  item: Pick<InboxItemDetail, 'id' | 'object_key' | 'original_name'>,
 ): Promise<DownloadedFile> {
   if (!item.object_key || !item.original_name) throw new Error('NOT_FOUND');
+  await authorizeDownload(client, item.id);
   const { data, error } = await client.storage.from(FILE_BUCKET).download(item.object_key);
   if (error || !data) {
     // 다른 계정·삭제한 항목·없는 객체를 구분하지 않는다.

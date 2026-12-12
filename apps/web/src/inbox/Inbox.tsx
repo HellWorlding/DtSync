@@ -49,8 +49,16 @@ export function Inbox({ client, sourceLabel, transport, live, liveEnvironment, s
   }
 
   function chooseFiles(chosen: File[], options?: { fromClipboard?: boolean }) {
-    if (chosen.length > 0) inbox.clearNotice();
+    if (chosen.length === 0) return;
+    inbox.clearNotice();
+    // 보내지 못한 이전 파일 대신 새 파일을 고르면 이전 예약을 돌려준다.
+    files.discard(input.pending);
     input.choose(chosen, options);
+  }
+
+  function clearChosen() {
+    files.discard(input.pending);
+    input.clear();
   }
 
   function sendChosen() {
@@ -67,7 +75,7 @@ export function Inbox({ client, sourceLabel, transport, live, liveEnvironment, s
     <TextComposer draft={inbox.draft} sending={inbox.sending} onChange={inbox.setDraft} onSend={() => void inbox.send()} />
     <FileComposer pending={input.pending} problem={input.problem} previewUrl={input.previewUrl}
       sending={files.sending} progress={files.progress} failed={files.failed}
-      onChoose={chosen => chooseFiles(chosen)} onClear={input.clear}
+      onChoose={chosen => chooseFiles(chosen)} onClear={clearChosen}
       onSend={sendChosen} />
     {inbox.error && <p className="error" role="alert">{inbox.error}</p>}
     {files.error && <p className="error" role="alert">{files.error}</p>}

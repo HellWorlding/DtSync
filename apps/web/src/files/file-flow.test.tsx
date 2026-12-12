@@ -6,6 +6,9 @@ import { Inbox } from '../inbox/Inbox';
 import type { FileTransport } from './upload';
 import type { FileRequest } from '../../../../packages/shared/src/inbox/files';
 
+// 받기 한도가 다시 채워지는 시각을 서울 시간으로 확인한다.
+(globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env.TZ = 'Asia/Seoul';
+
 const OWNER = '80000000-0000-4000-8000-00000000000a';
 
 /** 가상 서버: 목록·상세·다운로드와 파일 전송을 메모리에서 흉내 낸다. */
@@ -13,7 +16,9 @@ function fakeWorld() {
   const files: Array<{ id: string; name: string; bytes: Uint8Array; requestId: string; ready: boolean }> = [];
   const begins: FileRequest[] = [];
   const uploads: string[] = [];
-  const failures = { upload: 0 };
+  const failures = { upload: 0, storageLimit: false, downloadLimit: false };
+  const cancels: string[] = [];
+  const authorized: string[] = [];
   let release: (() => void) | null = null;
   let hold = false;
   const signals: AbortSignal[] = [];
@@ -21,6 +26,9 @@ function fakeWorld() {
   const transport: FileTransport = {
     async begin(request) {
       begins.push(request);
+      if (failures.storageLimit) {
+        throw Object.assign(new Error('STORAGE_LIMIT'), { details: JSON.stringify({ used: 1073740800, limit: 1073741824, requested: 7 }) });
+      }
       let row = files.find(file => file.requestId === request.requestId);
       if (!row) {
         row = { id: crypto.randomUUID(), name: request.name, bytes: new Uint8Array(), requestId: request.requestId, ready: false };
@@ -43,6 +51,11 @@ function fakeWorld() {
       files.find(row => key.endsWith(row.id))!.bytes = new Uint8Array(await file.arrayBuffer());
     },
     async uploadResumable() { throw new Error('not used'); },
+    async cancel(id) {
+      cancels.push(id);
+      const index = files.findIndex(file => file.id === id && !file.ready);
+      if (index >= 0) files.splice(index, 1);
+    },
   };
 
   const download = vi.fn(async (key: string) => {
@@ -62,12 +75,20 @@ function fakeWorld() {
         return { data: { id: row.id, kind: 'file', title: row.name, body: null, source_label: '맥북', ready_at: '2026-12-12T00:00:00Z',
           original_name: row.name, object_key: `${OWNER}/${row.id}`, media_type: null, stored_bytes: row.bytes.byteLength }, error: null };
       }
+      if (name === 'authorize_download') {
+        if (failures.downloadLimit) {
+          return { data: null, error: { message: 'DOWNLOAD_LIMIT', code: 'P0001',
+            details: JSON.stringify({ used: 2147483000, limit: 2147483648, requested: 7, resets_at: '2026-12-13T00:00:00+00:00' }) } };
+        }
+        authorized.push(args.p_id as string);
+        return { data: { id: args.p_id, counted: true }, error: null };
+      }
       return { data: null, error: null };
     }),
     storage: { from: () => ({ download }) },
   };
   return {
-    client: client as unknown as SupabaseClient, transport, begins, uploads, failures, files, download, signals,
+    client: client as unknown as SupabaseClient, transport, begins, uploads, failures, files, download, signals, cancels, authorized,
     holdUploads() { hold = true; },
     release() { release?.(); },
   };
@@ -197,5 +218,66 @@ describe('파일 보내기와 내려받기', () => {
     fireEvent.click(sendFileButton());
     await screen.findByText('요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.');
     expect(screen.queryByText('저장했습니다.')).toBeNull();
+  });
+
+  it('보내지 못한 파일을 취소하거나 다른 파일로 바꾸면 예약을 돌려주고, 보낸 파일은 돌려주지 않는다', async () => {
+    const world = fakeWorld();
+    world.failures.upload = 1;
+    render(<Inbox client={world.client} sourceLabel={null} transport={world.transport} />);
+    fireEvent.drop(screen.getByTestId('file-drop'), { dataTransfer: { files: [zip('첫 파일.zip')] } });
+    fireEvent.click(sendFileButton());
+    await screen.findByText('요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.');
+    const first = world.files[0].id;
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(world.cancels).toEqual([first]));
+    expect(screen.queryByText('요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.')).toBeNull();
+
+    world.failures.upload = 1;
+    fireEvent.drop(screen.getByTestId('file-drop'), { dataTransfer: { files: [zip('둘째 파일.zip')] } });
+    fireEvent.click(sendFileButton());
+    await screen.findByText('요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.');
+    const second = world.files.find(file => file.name === '둘째 파일.zip')!.id;
+    fireEvent.drop(screen.getByTestId('file-drop'), { dataTransfer: { files: [zip('셋째 파일.zip')] } });
+    await waitFor(() => expect(world.cancels).toEqual([first, second]));
+
+    fireEvent.click(sendFileButton());
+    await screen.findByText('저장했습니다.');
+    fireEvent.drop(screen.getByTestId('file-drop'), { dataTransfer: { files: [zip('넷째 파일.zip')] } });
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(world.cancels).toEqual([first, second]);
+    expect(world.files.filter(file => file.ready).map(file => file.name)).toEqual(['셋째 파일.zip']);
+  });
+
+  it('저장 공간이 모자라면 남은 양을 알려 주고 예약하지 않는다', async () => {
+    const world = fakeWorld();
+    world.failures.storageLimit = true;
+    render(<Inbox client={world.client} sourceLabel={null} transport={world.transport} />);
+    fireEvent.drop(screen.getByTestId('file-drop'), { dataTransfer: { files: [zip()] } });
+    fireEvent.click(sendFileButton());
+    expect((await screen.findByText(/저장 공간이/)).textContent)
+      .toBe('저장 공간이 1 KiB만 남아 보낼 수 없습니다. 지난 항목을 지운 뒤 다시 보내 주세요.');
+    expect(world.files).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(world.cancels).toEqual([]);
+  });
+
+  it('받기는 허가를 먼저 받고, 하루 받기 한도를 다 쓰면 이유와 다시 받을 수 있는 시각을 보여 준다', async () => {
+    const world = fakeWorld();
+    render(<Inbox client={world.client} sourceLabel={null} transport={world.transport} />);
+    fireEvent.drop(screen.getByTestId('file-drop'), { dataTransfer: { files: [zip()] } });
+    fireEvent.click(sendFileButton());
+    fireEvent.click(await screen.findByRole('button', { name: '내려받기' }));
+    await waitFor(() => expect(clicked).toHaveLength(1));
+    expect(world.authorized).toEqual([world.files[0].id]);
+
+    world.failures.downloadLimit = true;
+    fireEvent.click(screen.getByRole('button', { name: '내려받기' }));
+    // 시험 시간대는 서울이다. 하루 경계(UTC 0시)는 서울 09:00으로 보인다.
+    expect((await screen.findByText(/오늘 받을 수 있는 양/)).textContent)
+      .toBe('오늘 받을 수 있는 양을 다 썼습니다. 12월 13일 09:00부터 다시 받을 수 있습니다.');
+    expect(world.download).toHaveBeenCalledTimes(1);
+    expect(clicked).toHaveLength(1);
   });
 });
