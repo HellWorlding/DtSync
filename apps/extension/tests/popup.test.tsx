@@ -13,12 +13,12 @@ const REDIRECT = `https://${EXT}.chromiumapp.org/`;
 afterEach(cleanup);
 
 function openPopup(area: StorageArea, server: ReturnType<typeof fakeServer>, extra: {
-  connect?: () => Promise<never>; clipboard?: Pick<Clipboard, 'writeText'>;
+  openConnect?: () => void; clipboard?: Pick<Clipboard, 'writeText'>;
 } = {}) {
   const client = createExtensionClient(URL_BASE, KEY, area, { fetch: server.fetch, autoRefreshToken: false });
   const clipboard = extra.clipboard ?? { writeText: vi.fn(async () => undefined) };
   render(<Popup client={client} clipboard={clipboard} webUrl={WEB}
-    connect={extra.connect ?? (() => Promise.reject(new ConnectError('cancelled')))} />);
+    openConnect={extra.openConnect ?? vi.fn()} />);
   return { client, clipboard };
 }
 
@@ -39,6 +39,13 @@ describe('팝업 세션', () => {
     const list = reopened.calls.find(call => call.path === '/rest/v1/rpc/list_items')!;
     expect(list.token).toBe('access-user-a');
     expect(list.body).toEqual({ p_q: null, p_cursor: null, p_limit: RECENT_LIMIT });
+  });
+
+  it('로그인하지 않았으면 웹에서 연결을 눌러 연결 탭을 연다', async () => {
+    const openConnect = vi.fn();
+    openPopup(memoryArea(), fakeServer(), { openConnect });
+    fireEvent.click(await screen.findByRole('button', { name: '웹에서 연결' }));
+    expect(openConnect).toHaveBeenCalledTimes(1);
   });
 
   it('만료된 세션을 새로 고칠 수 없으면 저장소를 비우고 목록을 읽지 않는다', async () => {
@@ -107,7 +114,7 @@ describe('팝업 알림', () => {
   it('열 때 마지막 우클릭 결과와 단축키 안내를 연결 화면에도 보여 준다', async () => {
     const client = createExtensionClient(URL_BASE, KEY, memoryArea(), { fetch: fakeServer().fetch, autoRefreshToken: false });
     render(<Popup client={client} clipboard={{ writeText: vi.fn() }} webUrl={WEB}
-      connect={() => Promise.reject(new ConnectError('cancelled'))}
+      openConnect={vi.fn()}
       loadNotices={async () => ['우클릭 전송 실패: 로그인이 필요합니다.', '단축키가 지정되지 않았습니다.']} />);
     expect(await screen.findByText('우클릭 전송 실패: 로그인이 필요합니다.')).toBeTruthy();
     expect(screen.getByText('단축키가 지정되지 않았습니다.')).toBeTruthy();

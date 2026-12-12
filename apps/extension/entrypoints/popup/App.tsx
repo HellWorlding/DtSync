@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { describeError, getText, listItems, sendText, type InboxItem } from '../../../../packages/shared/src/inbox/text';
-import { describeConnectError, restoreSession, signOutExtension } from '../../src/auth';
+import { restoreSession, signOutExtension } from '../../src/auth';
 
 export const RECENT_LIMIT = 10;
 const MAX_TEXT_BYTES = 131072;
@@ -10,18 +10,20 @@ export { SOURCE_LABEL };
 
 export interface PopupProps {
   client: SupabaseClient;
-  /** 웹 확인 화면을 거쳐 확장 전용 세션을 만든다. */
-  connect(): Promise<Session>;
+  /**
+   * 연결 탭을 연다. 웹 확인 창으로 포커스가 넘어가면 팝업이 닫히므로,
+   * 로그인 흐름은 팝업이 아니라 닫히지 않는 확장 탭(connect.html)에서 끝낸다.
+   */
+  openConnect(): void;
   clipboard: Pick<Clipboard, 'writeText'>;
   webUrl: string;
   /** 마지막 우클릭 결과·단축키 안내처럼 열 때 한 번 보여 줄 문구. */
   loadNotices?(): Promise<string[]>;
 }
 
-export function Popup({ client, connect, clipboard, webUrl, loadNotices }: PopupProps) {
+export function Popup({ client, openConnect, clipboard, webUrl, loadNotices }: PopupProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState('');
   const [notices, setNotices] = useState<string[]>([]);
 
@@ -43,19 +45,6 @@ export function Popup({ client, connect, clipboard, webUrl, loadNotices }: Popup
     });
     return () => { active = false; subscription.unsubscribe(); };
   }, [client]);
-
-  async function startConnect() {
-    if (connecting) return;
-    setConnecting(true);
-    setError('');
-    try {
-      setSession(await connect());
-    } catch (reason) {
-      setError(describeConnectError(reason));
-    } finally {
-      setConnecting(false);
-    }
-  }
 
   async function signOut() {
     setError('');
@@ -79,7 +68,7 @@ export function Popup({ client, connect, clipboard, webUrl, loadNotices }: Popup
       {noticeList}
       <p className="description">웹에 로그인한 계정으로 이 확장을 연결합니다.</p>
       {error && <p role="alert" className="error">{error}</p>}
-      <button type="button" onClick={startConnect} disabled={connecting}>{connecting ? '연결 중…' : '웹에서 연결'}</button>
+      <button type="button" onClick={openConnect}>웹에서 연결</button>
     </main>;
   }
   // 계정이 바뀌면 key가 바뀌어 이전 계정의 목록·초안·요청 ID를 모두 버린다.
