@@ -59,6 +59,13 @@ describe('설명 요청', () => {
     expect(await screen.findByText('설명을 만드는 중입니다…')).toBeTruthy();
   });
 
+  it('실패 이유를 사용자 문구로 보여준다', async () => {
+    const api = fakeApi([job('failed', { error_code: 'BUDGET_EXHAUSTED' })]);
+    render(<SummaryAction itemId="item-1" api={api} pollMs={5} />);
+    expect(await screen.findByText('오늘 만들 수 있는 설명을 다 썼습니다. 내일 다시 요청해 주세요.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '다시 요청' })).toBeTruthy();
+  });
+
   it('늦게 온 첫 조회가 새 요청의 상태를 덮지 않는다', async () => {
     let releaseFirst: (value: SummaryJob | null) => void = () => {};
     const done = job('succeeded', { title: '늦은 조회 뒤 결과', summary: '설명입니다.', model_id: 'fake' });

@@ -31,6 +31,9 @@ DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언
 | `delete_item` | id → id, state | 행 잠금 후 deleted. 목록·본문·Storage 읽기 권한을 즉시 닫고 뒤에서 객체 삭제. 동일 소유자의 중복 삭제는 성공 처리 |
 | `request_summary` | item_id → job_id, status, title, summary, tags, model_id, error_code | 소유자의 ready 텍스트만. 같은 원문(SHA-256)이면 기존 작업, 실패한 작업은 같은 작업을 queued로 되돌림. 다른 계정·삭제 항목은 NOT_FOUND, 파일은 SUMMARY_TEXT_ONLY |
 | `get_summary` | item_id → 같은 작업 모양 또는 null | 지금 원문에 대한 작업만. 다른 계정에는 null |
+| `claim_summary_jobs` (service_role) | limit 1..50, lease_seconds 30..900 → job_id, call_id, item_id, input_hash, body | 만료 임대를 WORKER_LOST로 정리한 뒤 대기 작업을 임대. 원문이 바뀌었거나 지워진 작업은 지움. 계정 하루 예산을 넘으면 BUDGET_EXHAUSTED |
+| `complete_summary_job` (service_role) | job_id, call_id, input_hash, model_id, title, summary, tags, 사용량 → boolean | 같은 호출·같은 원문·ready 항목일 때만 기록. 아니면 false(결과 버림). 형식이 틀리면 INVALID_SUMMARY |
+| `fail_summary_job` (service_role) | job_id, call_id, error_code, requeue, 사용량 → queued, failed, ignored | requeue는 자동 시도 상한 안에서만. 다른 호출의 보고는 ignored |
 
 확장 로그인은 별도 세션이다. 웹 `/extension/connect?redirect_uri=https://<확장ID>.chromiumapp.org/&challenge=<S256>&state=…`에서 사용자가 확인하면 `create_extension_link(p_challenge, p_redirect_uri)`가 2분짜리 코드를 돌려주고 웹은 `redirect_uri?code=…&state=…`로 보낸다. 확장은 `POST /functions/v1/extension-exchange {code, verifier, redirect_uri}`로 `token_hash`를 받아 `verifyOtp({token_hash, type: 'magiclink'})`로 세션을 만든다. 코드는 한 번만 쓰이며 verifier·리디렉션·요청 출처(`chrome-extension://<같은 ID>`)가 맞지 않으면 소모되고 `invalid_grant`다.
 

@@ -96,6 +96,10 @@ Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 �
 
 설명 요청 계약을 추가했다. 마이그레이션 `20261212001200_summary_jobs.sql`(작업 표, `request_summary`·`get_summary`, 항목 삭제 시 작업 삭제 트리거), `packages/shared/src/inbox/summary.ts`(요청·조회·오류 문구), `apps/web/src/inbox/SummaryAction.tsx`(원문 전송 확인 → 요청 → 대기 중 3초 폴링 → 결과·실패·다시 요청). `InboxList`는 `summary` API가 있을 때만 텍스트 행에 붙이고, `Inbox`는 `VITE_SUMMARY_ENABLED=true`일 때만 만든다. 처리기가 없으므로 운영에서는 켜지 않는다. 다음은 PR-15 처리기(외부 모델 호출, 실패·재시도 기록)다.
 
+**2026-12-12 · PR-15 (GitHub PR #15, 브랜치 `pr/15-summary-worker`, PR-14 위에 쌓음)**
+
+설명 처리기를 추가했다. 마이그레이션 `20261212001300_summary_worker.sql`(임대·호출 기록·예산 설정, 서버 전용 `claim_summary_jobs`·`complete_summary_job`·`fail_summary_job`, 매분 pg_cron 호출), Edge Function `process-summary`(비밀 검사, 선점, 모델 호출, 출력 검증, 완료·실패 기록). 모델 ID는 함수 비밀 `SUMMARY_MODEL`로 정하고 코드에는 없다. 화면은 실패 코드를 문구로 보인다. 운영에서 켜려면 함수 비밀·Vault 값·배포·`VITE_SUMMARY_ENABLED`가 필요하다(PRD-15 구현 메모). 다음은 PR-16 에이전트 연결이다.
+
 ## 재개 지점
 
 다음 구현 세션은 [PR-01 웹 세션](PRD/PR-01-web-session.md)의 기존 파일을 확인하고 비밀번호 인증을 완성한다. 첫 시연은 PR-04의 양방향 텍스트 왕복이고 개인 웹 MVP 검수는 PR-11이다. 첫 검수 데이터는 한글·들여쓰기·빈 줄을 포함한 가상 코드다. 같은 계정으로 로그인한 맥과 Windows에서 양방향 원문 복사가 성공하면 결과와 소요 시간을 기록한다. [PR별 기획서](PRD/README.md)

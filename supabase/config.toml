@@ -38,3 +38,7 @@ verify_jwt = false
 # 확장 연결 코드 교환은 사용자 JWT 없이 부른다. 코드·PKCE·확장 출처로 검사한다(exchange.ts).
 [functions.extension-exchange]
 verify_jwt = false
+
+# 설명 처리기는 pg_cron이 SUMMARY_SECRET으로 부른다(index.ts에서 검사).
+[functions.process-summary]
+verify_jwt = false

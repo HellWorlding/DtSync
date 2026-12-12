@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  describeSummaryError, isSummaryPending, type SummaryApi, type SummaryJob,
+  describeSummaryError, describeSummaryFailure, isSummaryPending, type SummaryApi, type SummaryJob,
 } from '../../../../packages/shared/src/inbox/summary';
 
 export const SUMMARY_POLL_MS = 3000;
@@ -58,7 +58,7 @@ export function SummaryAction({ itemId, api, pollMs = SUMMARY_POLL_MS }: {
       {job.tags.length > 0 && <ul className="summary-tags">{job.tags.map(tag => <li key={tag}>{tag}</li>)}</ul>}
     </section>}
     {pending && <p className="hint" role="status">설명을 만드는 중입니다…</p>}
-    {job?.status === 'failed' && <p className="error" role="alert">설명을 만들지 못했습니다.</p>}
+    {job?.status === 'failed' && <p className="error" role="alert">{describeSummaryFailure(job.error_code)}</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {(!job || job.status === 'failed') && !confirming &&
       <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(true)}>{label}</button>}
