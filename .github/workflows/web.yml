@@ -30,6 +30,9 @@ jobs:
           VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
           VITE_DTSYNC_WEB_URL: https://ci-web.example.test
       - run: node apps/extension/scripts/check-manifest.mjs
+      # 맥 실행기는 가상 서버와 임시 폴더로 시험하고, 배포용 JS로 컴파일되는지만 확인한다.
+      - run: npm run test --workspace @dtsync/agent
+      - run: npm run build --workspace @dtsync/agent
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
       # 인증과 API는 모의 응답이다. 실제 Supabase·실기기 검증을 대신하지 않는다.

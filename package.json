@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "apps/web",
-    "apps/extension"
+    "apps/extension",
+    "apps/agent"
   ],
   "scripts": {
     "dev": "npm run dev --workspace @dtsync/web",

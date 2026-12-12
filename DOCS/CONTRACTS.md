@@ -34,6 +34,10 @@ DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언
 | `claim_summary_jobs` (service_role) | limit 1..50, lease_seconds 30..900 → job_id, call_id, item_id, input_hash, body | 만료 임대를 WORKER_LOST로 정리한 뒤 대기 작업을 임대. 원문이 바뀌었거나 지워진 작업은 지움. 계정 하루 예산을 넘으면 BUDGET_EXHAUSTED |
 | `complete_summary_job` (service_role) | job_id, call_id, input_hash, model_id, title, summary, tags, 사용량 → boolean | 같은 호출·같은 원문·ready 항목일 때만 기록. 아니면 false(결과 버림). 형식이 틀리면 INVALID_SUMMARY |
 | `fail_summary_job` (service_role) | job_id, call_id, error_code, requeue, 사용량 → queued, failed, ignored | requeue는 자동 시도 상한 안에서만. 다른 호출의 보고는 ignored |
+| `create_agent_pairing_code` | → code(XXXX-XXXX-XXXX), expires_at | 로그인 사용자. 10분, 한 번만, 쓰지 않은 코드 계정당 셋(TOO_MANY_CODES) |
+| `exchange_agent_pairing_code` (anon) | code, name → device_id, device_secret | 코드는 한 번만 바뀐다. 틀림·만료·사용됨은 INVALID_CODE. 비밀은 이 응답에만 나온다 |
+| `agent_whoami` · `agent_add_project` · `agent_remove_project` (anon) | device_id, secret, … → 기기와 프로젝트 별칭 | 매 호출 기기 비밀 검사. 없는 기기·틀린 비밀·해지는 DEVICE_UNAUTHORIZED. 별칭만 받고 경로는 받지 않는다 |
+| `list_agent_devices` · `revoke_agent_device` | → 기기 목록 / 해지한 기기 | 본인 기기만. 해지는 여러 번 해도 같고, 다른 계정 기기는 NOT_FOUND |
 
 확장 로그인은 별도 세션이다. 웹 `/extension/connect?redirect_uri=https://<확장ID>.chromiumapp.org/&challenge=<S256>&state=…`에서 사용자가 확인하면 `create_extension_link(p_challenge, p_redirect_uri)`가 2분짜리 코드를 돌려주고 웹은 `redirect_uri?code=…&state=…`로 보낸다. 확장은 `POST /functions/v1/extension-exchange {code, verifier, redirect_uri}`로 `token_hash`를 받아 `verifyOtp({token_hash, type: 'magiclink'})`로 세션을 만든다. 코드는 한 번만 쓰이며 verifier·리디렉션·요청 출처(`chrome-extension://<같은 ID>`)가 맞지 않으면 소모되고 `invalid_grant`다.
 
