@@ -51,6 +51,8 @@ DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언
 | `update_reminder` | reminder_id, target_id, title, kind, local_time, time_zone, once_date?, weekdays?, delivery → 알람(next 포함) | 본인 알람만(NOT_FOUND), 본인 설치만(TARGET_NOT_FOUND). 제목·delivery만 바꾸면 열린 발생 건 유지. 설치·규칙·시각·시간대를 바꾸면 열린 발생 건을 닫고(지났으면 missed) 새 다음 발생을 연다. 끝난 일회도 앞으로의 시각이면 다시 켬, 지난 시각은 PAST_TIME |
 | `rename_reminder_target` | target_id, name(1–40자) → id, name | 본인 설치만(NOT_FOUND), INVALID_NAME |
 
+확장 알람 표시(PR-22): 무엇을 띄울지는 언제나 `reminder_target_due`의 `overdue`로 정한다(PC 시계가 빨라도 일찍 띄우지 않음). 띄우고 닫는 일은 백그라운드 작업자만 한다. 저장 키 `dtsync.reminders.delivery` = {userId, shown[{occurrenceId, seq, title, scheduledFor, fireAt, timeZone, late, via(notification·popup), windowId}], permission, syncedAt, error(offline·revoked)}. 알림 ID와 발생별 `chrome.alarms` 이름은 `dtsync-reminder:<occurrence_id>:<fire_seq>`, 주기 동기화는 `dtsync-reminders-sync`(5분). 팝업·알람 창은 `reminder_act` 뒤 `chrome.runtime.sendMessage({type: 'dtsync-reminders-sync'})`로 정리를 요청한다. 권한은 `alarms`·`notifications`를 더했다.
+
 확장 로그인은 별도 세션이다. 웹 `/extension/connect?redirect_uri=https://<확장ID>.chromiumapp.org/&challenge=<S256>&state=…`에서 사용자가 확인하면 `create_extension_link(p_challenge, p_redirect_uri)`가 2분짜리 코드를 돌려주고 웹은 `redirect_uri?code=…&state=…`로 보낸다. 확장은 `POST /functions/v1/extension-exchange {code, verifier, redirect_uri}`로 `token_hash`를 받아 `verifyOtp({token_hash, type: 'magiclink'})`로 세션을 만든다. 코드는 한 번만 쓰이며 verifier·리디렉션·요청 출처(`chrome-extension://<같은 ID>`)가 맞지 않으면 소모되고 `invalid_grant`다.
 
 예를 들어 맥의 선택 영역에 `npm run dev`가 있을 때 다음 한 요청으로 보낸다.

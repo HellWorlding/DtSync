@@ -4,6 +4,7 @@ import { Popup } from './App';
 import { createExtensionClient } from '../../src/auth';
 import { readConfig } from '../../src/config';
 import { shortcutWarning, takeLastAction } from '../../src/selection';
+import { SYNC_MESSAGE as REMINDER_SYNC_MESSAGE } from '../../src/reminders/delivery';
 import './popup.css';
 
 const root = createRoot(document.getElementById('root')!);
@@ -22,6 +23,7 @@ if (!config) {
   const reminderArea = import.meta.env.VITE_REMINDERS_ENABLED === 'true' ? chrome.storage.local : undefined;
   root.render(<React.StrictMode><Popup client={client} clipboard={navigator.clipboard} webUrl={config.webUrl} loadNotices={loadNotices}
     reminderArea={reminderArea}
+    requestReminderSync={() => chrome.runtime.sendMessage({ type: REMINDER_SYNC_MESSAGE })}
     openConnect={() => {
       void chrome.tabs.create({ url: chrome.runtime.getURL('/connect.html') });
       window.close();
