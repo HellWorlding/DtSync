@@ -37,6 +37,7 @@ export function fakeServer(options: {
   failOnce?: string[];
   verify?: ReturnType<typeof fakeSession>;
   holdList?: string;
+  logoutStatus?: number;
 } = {}) {
   const calls: Call[] = [];
   let sendFailures = options.sendFailures ?? 0;
@@ -54,7 +55,9 @@ export function fakeServer(options: {
       return options.refreshOk ? json(200, fakeSession('user-a', 'pr12-a@example.test'))
         : json(400, { error: 'invalid_grant', error_description: 'Refresh Token Not Found', code: 'refresh_token_not_found' });
     }
-    if (url.pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
+    if (url.pathname === '/auth/v1/logout') {
+      return options.logoutStatus ? json(options.logoutStatus, { message: 'unavailable' }) : new Response(null, { status: 204 });
+    }
     if (url.pathname === '/auth/v1/verify') return options.verify ? json(200, options.verify) : json(400, { error: 'otp_expired' });
     if (url.pathname === '/rest/v1/rpc/list_items') {
       if (options.holdList && token === options.holdList) await new Promise<void>(resolve => { releaseHeld = resolve; });

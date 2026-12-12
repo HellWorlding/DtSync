@@ -77,6 +77,24 @@ describe('팝업 세션', () => {
     expect(await screen.findByRole('button', { name: '웹에서 연결' })).toBeTruthy();
   });
 
+  it('인증 서버가 로그아웃에 실패해도 이 확장의 세션은 지워져 다시 열어도 연결 화면이다', async () => {
+    const area = memoryArea();
+    await area.set({ [AUTH_STORAGE_KEY]: JSON.stringify(fakeSession('user-a', 'pr12-a@example.test')) });
+    const server = fakeServer({ lists: { 'access-user-a': [item('a1', '서버 오류 전 메모')] }, logoutStatus: 503 });
+    openPopup(area, server);
+    await screen.findByText('서버 오류 전 메모');
+
+    fireEvent.click(screen.getByRole('button', { name: '이 확장에서 로그아웃' }));
+    expect(await screen.findByRole('button', { name: '웹에서 연결' })).toBeTruthy();
+    expect(server.calls.some(call => call.path.startsWith('/auth/v1/logout'))).toBe(true);
+    expect(area.data.has(AUTH_STORAGE_KEY)).toBe(false);
+
+    cleanup();
+    openPopup(area, fakeServer());
+    expect(await screen.findByRole('button', { name: '웹에서 연결' })).toBeTruthy();
+    expect(screen.queryByText('서버 오류 전 메모')).toBeNull();
+  });
+
   it('저장소를 비우지 못해도 화면에서 이전 목록을 지우고 알린다', async () => {
     const area = memoryArea();
     await area.set({ [AUTH_STORAGE_KEY]: JSON.stringify(fakeSession('user-a', 'pr12-a@example.test')) });
