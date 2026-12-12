@@ -7,7 +7,7 @@
     "build": "tsc --noEmit && vite build",
     "test:unit": "vitest run",
     "test": "vitest run && playwright test",
-    "test:integration": "vitest run src/files/storage.integration.test.ts src/inbox/realtime.integration.test.ts src/account/erasure.integration.test.ts"
+    "test:integration": "vitest run --no-file-parallelism src/files/storage.integration.test.ts src/inbox/realtime.integration.test.ts src/account/erasure.integration.test.ts src/account/restore.integration.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",

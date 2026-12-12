@@ -60,7 +60,7 @@ jobs:
           DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/reminder_act_race.sh
           # PR-23: 같은 계정의 두 업로드가 동시에 예약해도 남은 저장 공간을 넘지 않고, 돌려준 예약은 다시 쓰이는지 확인한다.
           DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/storage_quota_race.sh
-          # PR-11: 같은 계정 두 브라우저 세션과 다른 계정 하나로 실제 로컬 Supabase에서 왕복을 확인한다.
+          # PR-11·PR-25: 두 기기 왕복, 두 계정 격리·저장 한도·화면 탈퇴를 실제 로컬 Supabase에서 확인한다.
           cd apps/web
           npx playwright install --with-deps chromium
           npx playwright test -c playwright.e2e.config.ts
