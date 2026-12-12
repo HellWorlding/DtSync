@@ -4,6 +4,9 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(6);
 
+-- Storage가 직접 DELETE를 막는 버전에서도 테스트 안에서는 행을 지울 수 있게 한다(cleanup.sql과 같다).
+select set_config('storage.allow_delete_query', 'true', true);
+
 insert into auth.users (id, email) values
   ('24000000-0000-4000-8000-00000000000a', 'pr24-a@example.test'),
   ('24000000-0000-4000-8000-00000000000b', 'pr24-b@example.test');
