@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { describeError, getText, listItems, sendText, type InboxItem } from '../../../../packages/shared/src/inbox/text';
-import { restoreSession, signOutExtension } from '../../src/auth';
+import { restoreSession, signOutExtension, type StorageArea } from '../../src/auth';
+import { DEFAULT_TARGET_NAME, describeRegisterError, MAX_TARGET_NAME, readRegistration, registerTarget,
+  type ReminderRegistration } from '../../src/reminders/register';
 
 export const RECENT_LIMIT = 10;
 const MAX_TEXT_BYTES = 131072;
@@ -19,9 +21,11 @@ export interface PopupProps {
   webUrl: string;
   /** 마지막 우클릭 결과·단축키 안내처럼 열 때 한 번 보여 줄 문구. */
   loadNotices?(): Promise<string[]>;
+  /** 알람 기능을 켠 빌드에서만 넘긴다. 이 설치의 알람 등록 기록을 둔다(chrome.storage.local). */
+  reminderArea?: StorageArea;
 }
 
-export function Popup({ client, openConnect, clipboard, webUrl, loadNotices }: PopupProps) {
+export function Popup({ client, openConnect, clipboard, webUrl, loadNotices, reminderArea }: PopupProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -74,11 +78,13 @@ export function Popup({ client, openConnect, clipboard, webUrl, loadNotices }: P
   // 계정이 바뀌면 key가 바뀌어 이전 계정의 목록·초안·요청 ID를 모두 버린다.
   return <>{noticeList && <div className="notice-wrap">{noticeList}</div>}
     <RecentInbox key={session.user.id} client={client} email={session.user.email}
-      clipboard={clipboard} webUrl={webUrl} onSignOut={signOut} /></>;
+      clipboard={clipboard} webUrl={webUrl} onSignOut={signOut}
+      reminders={reminderArea && <ReminderSetup client={client} area={reminderArea} userId={session.user.id} webUrl={webUrl} />} /></>;
 }
 
-function RecentInbox({ client, email, clipboard, webUrl, onSignOut }: {
+function RecentInbox({ client, email, clipboard, webUrl, onSignOut, reminders }: {
   client: SupabaseClient;
+  reminders?: ReactNode;
   email: string | undefined;
   clipboard: Pick<Clipboard, 'writeText'>;
   webUrl: string;
@@ -186,6 +192,62 @@ function RecentInbox({ client, email, clipboard, webUrl, onSignOut }: {
             : <a href={webUrl} target="_blank" rel="noreferrer">웹에서 열기</a>}
         </li>)}</ul>}
     </section>
+    {reminders}
     <button type="button" className="secondary" onClick={onSignOut}>이 확장에서 로그아웃</button>
   </main>;
+}
+
+/**
+ * 이 Chrome을 알람 받는 곳으로 등록한다. 열 때는 저장소만 읽고 서버는 부르지 않는다.
+ * 이름 바꾸기·해제는 웹의 알람 화면에서 한다.
+ */
+function ReminderSetup({ client, area, userId, webUrl }: {
+  client: SupabaseClient; area: StorageArea; userId: string; webUrl: string;
+}) {
+  const [record, setRecord] = useState<ReminderRegistration | null | undefined>(undefined);
+  const [name, setName] = useState(DEFAULT_TARGET_NAME);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    readRegistration(area, userId).then(found => {
+      if (!mounted.current) return;
+      setRecord(found);
+      if (found) setName(found.name);
+    }, () => { if (mounted.current) setRecord(null); });
+    return () => { mounted.current = false; };
+  }, [area, userId]);
+
+  async function register() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const registered = await registerTarget(client, area, userId, name);
+      if (mounted.current) setRecord(registered);
+    } catch (reason) {
+      if (!mounted.current) return;
+      setError(describeRegisterError(reason));
+      setRecord(await readRegistration(area, userId).catch(() => null));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  if (record === undefined) return null;
+  return <section aria-labelledby="reminder-heading" className="reminder-setup">
+    <h2 id="reminder-heading">알람</h2>
+    {record?.targetId
+      ? <p className="description">알람 받는 중: <strong>{record.name}</strong>. 알람은{' '}
+        <a href={webUrl} target="_blank" rel="noreferrer">웹</a>에서 만들고 고칩니다.</p>
+      : <form onSubmit={event => { event.preventDefault(); void register(); }}>
+        <label htmlFor="reminder-name">이 Chrome의 이름</label>
+        <input id="reminder-name" value={name} maxLength={MAX_TARGET_NAME} disabled={busy}
+          onChange={event => setName(event.target.value)} />
+        <button type="submit" disabled={busy}>{busy ? '등록하는 중…' : '이 Chrome에서 알람 받기'}</button>
+      </form>}
+    {error && <p role="alert" className="error">{error}</p>}
+  </section>;
 }
