@@ -1,4 +1,6 @@
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -215,6 +217,22 @@ describe('설정 잠금', () => {
     await expect(withConfigLock(home, async () => 'taken', { waitMs: 150, pollMs: 20 })).resolves.toBe('taken');
     await expect(stat(join(home, 'config.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
+
+  it('끝난 프로세스의 잠금을 여러 프로세스가 동시에 넘겨받으려 해도 한 번에 하나만 들어간다', async () => {
+    await mkdir(home, { recursive: true });
+    const worker = fileURLToPath(new URL('./fixtures/lock-worker.mjs', import.meta.url));
+    const runWorker = (startAt: number) => new Promise<string>((resolve, reject) => {
+      execFile(process.execPath, [worker, home, String(startAt)], (error, stdout) => (error ? reject(error) : resolve(stdout.trim())));
+    });
+    for (let round = 0; round < 8; round += 1) {
+      await writeFile(join(home, 'config.lock'), '999999999\n');
+      const startAt = Date.now() + 400;
+      const results = await Promise.all(Array.from({ length: 6 }, () => runWorker(startAt)));
+      expect(results).toEqual(Array(6).fill('ok'));
+    }
+    const left = (await readdir(home)).filter(name => name.startsWith('config.lock') || name === 'inside');
+    expect(left).toEqual([]);
+  }, 60_000);
 });
 
 describe('비밀 보관소', () => {
