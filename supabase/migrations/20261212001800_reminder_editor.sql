@@ -123,6 +123,10 @@ begin
   if found then
     return private.reminder_json(existing);
   end if;
+  -- PR-20과 같이, 지운 알람의 request_id로는 다시 만들지 않는다.
+  if exists (select 1 from public.reminder_deleted_requests where owner_id = actor and request_id = p_request_id) then
+    raise exception using errcode = '55000', message = 'REMINDER_DELETED';
+  end if;
 
   v := private.reminder_check_input(p_title, p_kind, p_local_time, p_time_zone, p_once_date, p_weekdays, p_delivery);
   perform private.reminder_check_time_zone(p_time_zone);

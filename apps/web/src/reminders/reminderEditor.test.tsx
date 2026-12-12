@@ -172,6 +172,27 @@ describe('알람 편집', () => {
     expect(ids[2]).not.toBe(ids[1]);
   });
 
+  it('늦게 도착한 만들기가 이미 지운 알람이면 알리고, 다시 누르면 새 요청 ID로 만든다', async () => {
+    const base = fakeApi(two);
+    const create = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(Object.assign(new Error('REMINDER_DELETED'), { code: '55000' }))
+      .mockImplementation(base.api.create);
+    const { api } = fakeApi(two, { create });
+    render(<Reminders api={api} now={() => NOW} />);
+    await screen.findByRole('form', { name: '새 알람' });
+    await fillWeekly('물 마시기', '10:00');
+    fireEvent.click(screen.getByRole('button', { name: '알람 만들기' }));
+    expect(await screen.findByText(/연결을 확인하고/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '알람 만들기' }));
+    expect(await screen.findByText('이 요청의 알람은 이미 지웠습니다. 다시 누르면 새 알람으로 만듭니다.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '알람 만들기' }));
+    await screen.findByText('알람을 만들었습니다.');
+    const ids = create.mock.calls.map(call => call[0]);
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[2]).not.toBe(ids[1]);
+  });
+
   it('지우기는 한 번 더 확인한 뒤에만 지우고, 지운 알람은 목록에서 빠진다', async () => {
     const { api } = fakeApi(two);
     render(<Reminders api={api} now={() => NOW} />);

@@ -94,6 +94,7 @@ const MESSAGES: Array<[string, string]> = [
   ['INVALID_RULE', '날짜나 요일을 골라 주세요.'],
   ['INVALID_DELIVERY', '알림 또는 팝업을 골라 주세요.'],
   ['PAST_TIME', '지난 시각입니다. 앞으로의 날짜와 시각을 골라 주세요.'],
+  ['REMINDER_DELETED', '이 요청의 알람은 이미 지웠습니다. 다시 누르면 새 알람으로 만듭니다.'],
   ['TARGET_NOT_FOUND', '고른 Chrome 설치가 해지되었습니다. 목록을 새로 고침해 주세요.'],
   ['TOO_MANY_REMINDERS', '켜 둔 알람이 100개입니다. 쓰지 않는 알람을 지운 뒤 만들어 주세요.'],
   ['NOT_FOUND', '알람이나 설치를 찾을 수 없습니다. 목록을 새로 고침해 주세요.'],

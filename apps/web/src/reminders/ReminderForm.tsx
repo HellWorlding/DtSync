@@ -79,6 +79,8 @@ export function ReminderForm({ api, targets, editing, now, onSaved, onCancel }: 
       }
       onSaved(saved, !editing);
     } catch (cause) {
+      // 같은 요청 ID의 알람을 그사이 지웠다. 다시 누르면 새 요청 ID로 새 알람을 만든다.
+      if (cause instanceof Object && 'message' in cause && cause.message === 'REMINDER_DELETED') setPending(null);
       setError(describeRemindersError(cause));
     } finally {
       setBusy(false);
