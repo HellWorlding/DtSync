@@ -18,7 +18,7 @@
 
 DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언트는 publishable key와 사용자 액세스 토큰을 전달한다. Storage는 같은 사용자 토큰으로 비공개 버킷에 접근한다. 아래 응답 필드는 웹·확장에서 사용할 공통 DTO다.
 
-현재 텍스트 RPC의 실제 요청 필드는 `p_request_id, p_source_label, p_body`, 목록은 `p_q, p_cursor, p_limit`, 상세와 삭제는 `p_id`다. 아래 표는 필드의 의미를 간단히 표시한다.
+현재 텍스트 RPC의 실제 요청 필드는 `p_request_id, p_source_label, p_body`, 목록은 `p_q, p_cursor, p_limit`, 상세와 삭제는 `p_id`다. 파일 예약은 `p_request_id, p_source_label, p_original_name, p_expected_bytes, p_media_type`, 확정은 `p_id`다. 버킷 이름은 `inbox-files`이고 객체 경로는 `owner_id/item_id`다. 파일 항목의 get_item은 `original_name, object_key, media_type, stored_bytes`를 더 돌려준다. 아래 표는 필드의 의미를 간단히 표시한다.
 
 | 함수 또는 동작 | 입력 → 결과 | 보장할 동작 |
 |---|---|---|
@@ -29,6 +29,13 @@ DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언
 | `list_items` | q?, cursor?, limit? → items[], next_cursor, revision | ready 항목만 최신순. 기본 30개, 상한 100개. 커서는 마지막 (ready_at, id). 같은 DB 스냅샷에서 revision을 읽는다. 검색 조건이 바뀌면 커서를 초기화한다 |
 | `get_item` | id → 원문 또는 파일 메타데이터 | 목록의 짧은 미리보기와 별개로 원문 전체 복사. 파일은 비공개 Storage에서 인증 다운로드 후 원래 이름으로 저장 |
 | `delete_item` | id → id, state | 행 잠금 후 deleted. 목록·본문·Storage 읽기 권한을 즉시 닫고 뒤에서 객체 삭제. 동일 소유자의 중복 삭제는 성공 처리 |
+| `request_summary` | item_id → job_id, status, title, summary, tags, model_id, error_code | 소유자의 ready 텍스트만. 같은 원문(SHA-256)이면 기존 작업, 실패한 작업은 같은 작업을 queued로 되돌림. 다른 계정·삭제 항목은 NOT_FOUND, 파일은 SUMMARY_TEXT_ONLY |
+| `get_summary` | item_id → 같은 작업 모양 또는 null | 지금 원문에 대한 작업만. 다른 계정에는 null |
+| `claim_summary_jobs` (service_role) | limit 1..50, lease_seconds 30..900 → job_id, call_id, item_id, input_hash, body | 만료 임대를 WORKER_LOST로 정리한 뒤 대기 작업을 임대. 원문이 바뀌었거나 지워진 작업은 지움. 계정 하루 예산을 넘으면 BUDGET_EXHAUSTED |
+| `complete_summary_job` (service_role) | job_id, call_id, input_hash, model_id, title, summary, tags, 사용량 → boolean | 같은 호출·같은 원문·ready 항목일 때만 기록. 아니면 false(결과 버림). 형식이 틀리면 INVALID_SUMMARY |
+| `fail_summary_job` (service_role) | job_id, call_id, error_code, requeue, 사용량 → queued, failed, ignored | requeue는 자동 시도 상한 안에서만. 다른 호출의 보고는 ignored |
+
+확장 로그인은 별도 세션이다. 웹 `/extension/connect?redirect_uri=https://<확장ID>.chromiumapp.org/&challenge=<S256>&state=…`에서 사용자가 확인하면 `create_extension_link(p_challenge, p_redirect_uri)`가 2분짜리 코드를 돌려주고 웹은 `redirect_uri?code=…&state=…`로 보낸다. 확장은 `POST /functions/v1/extension-exchange {code, verifier, redirect_uri}`로 `token_hash`를 받아 `verifyOtp({token_hash, type: 'magiclink'})`로 세션을 만든다. 코드는 한 번만 쓰이며 verifier·리디렉션·요청 출처(`chrome-extension://<같은 ID>`)가 맞지 않으면 소모되고 `invalid_grant`다.
 
 예를 들어 맥의 선택 영역에 `npm run dev`가 있을 때 다음 한 요청으로 보낸다.
 
@@ -46,4 +53,8 @@ Content-Type: application/json
 - 클라이언트가 같은 보내기를 재시도하면 같은 request_id를 사용한다. 서버는 종류와 불변 입력을 해시해 비교한다. 같은 키·같은 입력은 기존 결과를 돌려주고, 다른 입력은 `REQUEST_CONFLICT`로 거절한다. 사용자가 의도적으로 한 번 더 보내면 새 키를 발급한다.
 - 업로드 응답만 유실되면 동일 id로 finish_file을 먼저 시도한다. 이미 존재하는 파일은 덮어쓰지 않는다. pending 등록 후 24시간이 지나면 정리 작업이 행을 잠그고 만료 처리한다. 정리와 확정이 경합하면 먼저 유효하게 끝난 전이만 허용한다.
 - 삭제 트랜잭션에서 본문·제목·원래 이름을 비운다. 정리 작업은 deleted 객체를 Storage API로 제거하고, 실패 시 같은 키로 재시도한다. 늦게 끝난 업로드로 생긴 고아 객체도 주기적으로 대조해 제거한다. 삭제 표식과 요청 키는 7일 보관 후 정리한다. 자동 재시도 유효 기간은 24시간이다.
+- 정리 함수는 service_role만 실행한다: `cleanup_expire_pending`, `cleanup_claim_deleted`, `cleanup_complete`(storage.objects에 객체가 없는 키만 완료), `cleanup_fail`, `cleanup_scan_orphans`, `cleanup_purge_markers`. 만료한 행에 늦게 finish_file을 부르면 `state: "deleted"`를 돌려주고 되살리지 않는다. Edge Function `cleanup-storage`는 POST와 `Authorization: Bearer <CLEANUP_SECRET>`만 받고 처리한 건수만 돌려준다.
+- 실시간 신호: 클라이언트는 `public.inbox_versions`의 자기 행(`owner_id=eq.<user id>`)을 Realtime으로 구독한다. 신호에는 revision만 있고 내용은 없다. revision이 화면에 반영한 값보다 크면 `list_items` 첫 페이지를 다시 읽는다. 구독이 성립한 직후에도 한 번 읽는다.
+- 검색과 쪽: `list_items(p_q, p_cursor, p_limit)`의 q는 제목·파일 이름·본문의 부분 문자열이며 대소문자를 가리지 않고 기호를 문자 그대로 비교한다. 화면은 검색어를 바꾸거나 새 revision이 오면 지난 쪽을 비우고 첫 쪽부터 읽는다. 다음 쪽 응답의 revision이 화면과 다르면 붙이지 않고 첫 쪽부터 다시 읽는다.
+- 서버 RPC 오류 메시지 코드: `UNAUTHENTICATED`, `REQUEST_ID_REQUIRED`, `EMPTY_BODY`, `BODY_TOO_LARGE`, `SOURCE_LABEL_TOO_LONG`, `REQUEST_CONFLICT`, `NOT_FOUND`, `INVALID_CURSOR`, `INVALID_LIMIT`, 파일용 `EMPTY_FILE_NAME`, `FILE_NAME_TOO_LONG`, `INVALID_FILE_SIZE`, `FILE_TOO_LARGE`, `INVALID_MEDIA_TYPE`, `FILE_SIZE_MISMATCH`, `UPLOAD_OWNER_MISMATCH`. 크기가 다른 객체는 덮어쓸 수 없으므로 클라이언트는 새 요청 키로 다시 예약한다. 삭제한 항목의 요청 키로 다시 보내면 send_text는 오류 없이 `state: "deleted"`를 돌려주고 항목을 되살리지 않는다. 클라이언트는 이를 `ITEM_DELETED`로 다룬다. 타입은 `packages/shared/src/inbox/types.ts`에 있다.
 - 사용자용 오류는 인증 만료, 크기 초과, 업로드 미완료, 요청 충돌, 연결 실패를 구분한다. 다른 소유자의 ID와 없는 ID는 동일한 ‘찾을 수 없음’으로 응답한다. 사용자가 내용을 읽거나 파일을 받으려면 ready 소유자 정책을 통과해야 한다. 백업 보관 기간은 호스팅 결정 시 별도로 정한다.

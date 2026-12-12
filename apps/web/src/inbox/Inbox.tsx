@@ -1,138 +1,81 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, type ClipboardEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { deleteItem, describeError, getText, listItems, sendText, type InboxItem } from '../../../../packages/shared/src/inbox/text';
+import { useInbox } from './useInbox';
+import { TextComposer } from './TextComposer';
+import { InboxList } from './InboxList';
+import { InboxSearch } from './InboxSearch';
+import { FileComposer } from '../files/FileComposer';
+import { filesFromClipboard, useFileInput } from '../files/useFileInput';
+import { useFileTransfer } from '../files/useFileTransfer';
+import { createSupabaseTransport, type FileTransport } from '../files/upload';
+import { startLiveInbox, type LiveEnvironment, type LiveSource } from './live';
+import { createSummaryApi, type SummaryApi } from '../../../../packages/shared/src/inbox/summary';
 import './inbox.css';
 
-const MAX_TEXT_BYTES = 128 * 1024;
+export function Inbox({ client, sourceLabel, transport, live, liveEnvironment, summary }: {
+  client: SupabaseClient;
+  sourceLabel: string | null;
+  /** 테스트에서 가짜 전송을 넣는다. 없으면 Supabase Storage를 쓴다. */
+  transport?: FileTransport;
+  /** 다른 기기의 변경 신호. 없으면 새로고침 버튼으로만 다시 읽는다. */
+  live?: LiveSource;
+  liveEnvironment?: LiveEnvironment;
+  /** 설명 요청 기능. 넘기지 않으면 VITE_SUMMARY_ENABLED가 'true'일 때만 켠다(처리기는 PR-15). */
+  summary?: SummaryApi | null;
+}) {
+  const inbox = useInbox(client, sourceLabel);
+  const summaryApi = useMemo(() => summary !== undefined ? summary
+    : import.meta.env.VITE_SUMMARY_ENABLED === 'true' ? createSummaryApi(client) : null, [client, summary]);
+  const { signal } = inbox;
+  // 화면이 사라지면(로그아웃·계정 전환) 구독과 폴링을 함께 멈춘다.
+  useEffect(() => live ? startLiveInbox(live, signal, liveEnvironment) : undefined, [live, signal, liveEnvironment]);
+  const fileTransport = useMemo(() => transport ?? createSupabaseTransport(client, {
+    url: import.meta.env.VITE_SUPABASE_URL ?? '',
+    apiKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '',
+  }), [client, transport]);
+  const input = useFileInput();
+  const files = useFileTransfer(client, fileTransport, sourceLabel, async () => {
+    input.clear();
+    inbox.announce('저장했습니다.');
+    await inbox.refresh();
+  });
 
-export function Inbox({ client, sourceLabel }: { client: SupabaseClient; sourceLabel: string | null }) {
-  const [body, setBody] = useState('');
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const [sending, setSending] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [loadError, setLoadError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [fallback, setFallback] = useState<{ id: string; body: string } | null>(null);
-  const request = useRef<{ id: string; body: string; sourceLabel: string | null } | null>(null);
-  const inFlight = useRef(false);
-  const loadSequence = useRef(0);
-  const mounted = useRef(true);
-
-  const refresh = useCallback(async () => {
-    const sequence = ++loadSequence.current;
-    setLoading(true);
-    try {
-      const page = await listItems(client);
-      if (mounted.current && sequence === loadSequence.current) {
-        setItems(page.items);
-        setLoadError('');
-      }
-    } catch (reason) {
-      if (mounted.current && sequence === loadSequence.current) setLoadError(describeError(reason));
-    } finally {
-      if (mounted.current && sequence === loadSequence.current) setLoading(false);
-    }
-  }, [client]);
-
-  useEffect(() => {
-    mounted.current = true;
-    void refresh();
-    return () => { mounted.current = false; loadSequence.current++; };
-  }, [refresh]);
-
-  async function submit(event: FormEvent) {
+  // 스크린샷처럼 파일이 붙여넣어지면 파일로 고른다. 텍스트 붙여넣기는 그대로 둔다.
+  function paste(event: ClipboardEvent) {
+    const pasted = filesFromClipboard(event.clipboardData);
+    if (pasted.length === 0 || files.sending) return;
     event.preventDefault();
-    if (inFlight.current) return;
-    if (!body.trim()) { setError('내용을 입력해 주세요.'); return; }
-    if (new TextEncoder().encode(body).length > MAX_TEXT_BYTES) {
-      setError('텍스트는 128 KiB까지 보낼 수 있습니다.');
-      return;
-    }
-    if (!request.current || request.current.body !== body) {
-      request.current = { id: crypto.randomUUID(), body, sourceLabel };
-    }
-    const current = request.current;
-    inFlight.current = true;
-    setSending(true);
-    setError('');
-    setNotice('');
-    try {
-      await sendText(client, current.id, current.body, current.sourceLabel);
-      if (!mounted.current) return;
-      setBody('');
-      request.current = null;
-      setNotice('저장했습니다.');
-      await refresh();
-    } catch (reason) {
-      if (mounted.current) setError(describeError(reason));
-    } finally {
-      inFlight.current = false;
-      if (mounted.current) setSending(false);
-    }
+    chooseFiles(pasted, { fromClipboard: true });
   }
 
-  async function copy(id: string) {
-    setError('');
-    setFallback(null);
-    try {
-      const item = await getText(client, id);
-      if (!mounted.current) return;
-      try {
-        await navigator.clipboard.writeText(item.body);
-        if (mounted.current) setNotice('복사했습니다.');
-      } catch {
-        if (mounted.current) setFallback({ id, body: item.body });
-      }
-    } catch (reason) {
-      if (mounted.current) setError(describeError(reason));
-    }
+  function chooseFiles(chosen: File[], options?: { fromClipboard?: boolean }) {
+    if (chosen.length > 0) inbox.clearNotice();
+    input.choose(chosen, options);
   }
 
-  async function remove(id: string) {
-    setError('');
-    try {
-      await deleteItem(client, id);
-      if (!mounted.current) return;
-      setFallback(null);
-      setNotice('삭제했습니다.');
-      await refresh();
-    } catch (reason) {
-      if (mounted.current) setError(describeError(reason));
-    }
+  function sendChosen() {
+    if (!input.pending) return;
+    inbox.clearNotice();
+    void files.send(input.pending);
   }
 
-  return <section className="inbox">
+  return <section className="inbox" onPaste={paste}>
     <div className="inbox-heading">
       <div><p className="eyebrow">내 인박스</p><h2>어디서든 이어서</h2></div>
-      <button className="inbox-refresh" type="button" onClick={() => void refresh()} disabled={loading}>새로고침</button>
+      <button className="inbox-refresh" type="button" onClick={() => void inbox.refresh()} disabled={inbox.loading}>새로고침</button>
     </div>
-    <form className="inbox-composer" onSubmit={submit}>
-      <label htmlFor="inbox-text">텍스트 보내기</label>
-      <textarea id="inbox-text" value={body} disabled={sending} placeholder="텍스트나 코드를 붙여넣으세요."
-        onChange={event => { request.current = null; setBody(event.target.value); setNotice(''); }} />
-      <button type="submit" disabled={sending}>{sending ? '보내는 중…' : '보내기'}</button>
-    </form>
-    {error && <p className="error" role="alert">{error}</p>}
-    {loadError && <p className="error" role="alert">{loadError}</p>}
-    {notice && <p className="success" role="status">{notice}</p>}
-    <h3>최근 항목</h3>
-    {loading && <p className="hint" role="status">불러오는 중…</p>}
-    {!loading && items.length === 0 && <p className="hint">아직 보낸 항목이 없습니다.</p>}
-    <ul className="inbox-list">
-      {items.map(item => <li key={item.id}>
-        <div className="item-meta"><span>{item.source_label || '기기'}</span><time dateTime={item.ready_at}>{new Date(item.ready_at).toLocaleString()}</time></div>
-        <strong>{item.title}</strong>
-        {item.preview && <p className="item-preview">{item.preview}</p>}
-        {item.kind === 'text' && <div className="item-actions">
-          <button type="button" onClick={() => void copy(item.id)}>복사</button>
-          <button type="button" onClick={() => void remove(item.id)}>삭제</button>
-        </div>}
-        {fallback?.id === item.id && <div>
-          <label htmlFor={`copy-${item.id}`}>직접 선택해서 복사해 주세요</label>
-          <textarea id={`copy-${item.id}`} readOnly value={fallback.body} onFocus={event => event.target.select()} />
-        </div>}
-      </li>)}
-    </ul>
+    <TextComposer draft={inbox.draft} sending={inbox.sending} onChange={inbox.setDraft} onSend={() => void inbox.send()} />
+    <FileComposer pending={input.pending} problem={input.problem} previewUrl={input.previewUrl}
+      sending={files.sending} progress={files.progress} failed={files.failed}
+      onChoose={chosen => chooseFiles(chosen)} onClear={input.clear}
+      onSend={sendChosen} />
+    {inbox.error && <p className="error" role="alert">{inbox.error}</p>}
+    {files.error && <p className="error" role="alert">{files.error}</p>}
+    {inbox.loadError && <p className="error" role="alert">{inbox.loadError}</p>}
+    {inbox.notice && <p className="success" role="status">{inbox.notice}</p>}
+    <InboxSearch onSearch={inbox.search} />
+    <InboxList items={inbox.items} loading={inbox.loading} fallback={inbox.fallback} downloading={files.downloading}
+      query={inbox.query} hasMore={inbox.nextCursor !== null} loadingMore={inbox.loadingMore} onMore={() => void inbox.loadMore()}
+      onCopy={id => void inbox.copy(id)} onDelete={id => void inbox.remove(id)} onDownload={id => void files.download(id)} summary={summaryApi} />
   </section>;
 }
