@@ -17,4 +17,6 @@ ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px; background: #fff; border-radius: 8px; }
 li div { display: grid; min-width: 0; }
 li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notices { margin: 0; padding: 8px 10px; background: #fff6e5; border-radius: 8px; display: grid; gap: 4px; font-size: 12px; }
+.notice-wrap { padding: 14px 16px 0; }
 .connect { max-width: 420px; margin: 60px auto; }
