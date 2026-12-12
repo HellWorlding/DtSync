@@ -551,7 +551,8 @@ begin
   select * into occ from public.reminder_occurrences where id = p_occurrence_id for update;
 
   if occ.status = 'pending' and occ.fire_seq = p_fire_seq then
-    if occ.fire_at > v_now + interval '1 minute' then
+    -- 울릴 시각 전에는 받지 않는다. 연기한 건을 다시 울리기 전에 끝내 버리지 않게 여유 시간도 두지 않는다.
+    if occ.fire_at > v_now then
       raise exception using errcode = '55000', message = 'NOT_DUE';
     end if;
     if p_action = 'done' then

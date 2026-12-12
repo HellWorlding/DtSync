@@ -211,6 +211,10 @@ begin
   end if;
   -- 연기한 시각 전에는 완료할 수 없다.
   perform pg_temp.expect_error(format($q$select public.reminder_act(%L, %L, %L, 2, 'done')$q$, a1, repeat('a', 64), occ), 'NOT_DUE');
+  -- 연기한 시각 1초 전에도 완료·연기를 받지 않는다(다시 울리기 전에 끝내 버리지 않게).
+  perform pg_temp.set_clock('2026-12-14 05:10:29+00');
+  perform pg_temp.expect_error(format($q$select public.reminder_act(%L, %L, %L, 2, 'done')$q$, a1, repeat('a', 64), occ), 'NOT_DUE');
+  perform pg_temp.expect_error(format($q$select public.reminder_act(%L, %L, %L, 2, 'snooze')$q$, a1, repeat('a', 64), occ), 'NOT_DUE');
   perform pg_temp.set_clock('2026-12-14 05:10:30+00');
   res := public.reminder_act(a1, repeat('a', 64), occ, 2, 'done');
   if (res->>'applied')::boolean is not true or res->'occurrence'->>'status' <> 'done'
