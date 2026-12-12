@@ -215,4 +215,36 @@ describe.skipIf(!enabled)('실제 Storage API (로컬 Supabase)', () => {
       'size mismatch=FILE_SIZE_MISMATCH, read after delete rejected',
     ].join(', '));
   }, 60_000);
+
+  it('받기 허가 없이는 소유자도 직접 읽거나 서명 주소를 만들지 못하고, 그만둔 예약은 공간을 돌려준다', async () => {
+    const pending = createPendingFile(fakeFile(700, '허가 확인.bin'));
+    const done = await sendFile(transportFor(a), pending, run());
+    const { data: detail } = await a.rpc('get_item', { p_id: done.id });
+    const key = detail.object_key as string;
+    const bucketA = a.storage.from(FILE_BUCKET);
+
+    const direct = await bucketA.download(key);
+    expect(direct.error).toBeTruthy();
+    const signedBefore = await bucketA.createSignedUrl(key, 60);
+    expect(signedBefore.error).toBeTruthy();
+    const before = (await a.rpc('get_usage')).data;
+    expect(await sha256((await downloadFile(a, detail)).blob)).toBe(await sha256(pending.file));
+    const after = (await a.rpc('get_usage')).data;
+    expect(after.download.used - before.download.used).toBe(700);
+    expect((await bucketA.download(key)).error).toBeNull();
+
+    const reservation = await beginFile(a, { requestId: crypto.randomUUID(), sourceLabel: null, name: '그만둘 파일.bin', size: 4096, mediaType: null });
+    const reserved = (await a.rpc('get_usage')).data.storage.used;
+    await transportFor(a).cancel(reservation.id);
+    const released = (await a.rpc('get_usage')).data.storage.used;
+    expect(reserved - released).toBe(4096);
+    const lateUpload = await bucketA.upload(reservation.object_key!, new Blob([new Uint8Array(4096)]));
+    expect(lateUpload.error).toBeTruthy();
+    note([
+      `direct read without grant=${(direct.error as { statusCode?: string })?.statusCode ?? 'error'}`,
+      `signed url without grant=${(signedBefore.error as { statusCode?: string })?.statusCode ?? 'error'}`,
+      `download counted=${after.download.used - before.download.used}B`,
+      `cancel released=${reserved - released}B, late upload=${(lateUpload.error as { statusCode?: string })?.statusCode ?? 'error'}`,
+    ].join(', '));
+  });
 });

@@ -87,5 +87,18 @@ export function useFileTransfer(client: SupabaseClient, transport: FileTransport
     }
   }
 
-  return { sending, progress, failed, error, downloading, send, download };
+  /**
+   * 보내지 못한 파일을 버린다. 예약을 이미 만들었다면 돌려줘서 저장 공간을 바로 되찾는다.
+   * 돌려주기에 실패해도 24시간 뒤 정리 작업이 예약을 만료한다.
+   */
+  function discard(pending: PendingFile | null) {
+    setFailed(false);
+    setError('');
+    const id = pending?.reservationId;
+    if (!id) return;
+    pending.reservationId = undefined;
+    void session.current.run(() => transport.cancel(id)).catch(() => undefined);
+  }
+
+  return { sending, progress, failed, error, downloading, send, download, discard };
 }

@@ -236,7 +236,7 @@ end;
 $$;
 select pass('업로드 후 확정은 ready로 바꾸고 중복 호출은 같은 결과이며 확정 객체는 덮어쓸 수 없다');
 
--- 6. 다른 계정은 읽지 못하고, 삭제 직후 소유자도 읽지 못한다. 삭제 표식은 객체 키를 남긴다.
+-- 6. 소유자는 받기 허가가 있을 때만 읽고, 다른 계정은 읽지 못하며, 삭제 직후 소유자도 읽지 못한다. 삭제 표식은 객체 키를 남긴다.
 do $$
 declare
   main_id uuid;
@@ -244,6 +244,11 @@ declare
   err text;
 begin
   select id, object_key into main_id, main_key from pr05_ids where label = 'main';
+  -- PR-23: 소유자도 받기 허가(authorize_download) 없이는 읽지 못한다.
+  if exists (select 1 from storage.objects where name = main_key) then
+    raise exception 'owner can read without a download grant';
+  end if;
+  perform public.authorize_download(main_id);
   if not exists (select 1 from storage.objects where name = main_key) then
     raise exception 'owner cannot read the ready object';
   end if;
@@ -286,7 +291,7 @@ begin
   end;
 end;
 $$;
-select pass('다른 계정과 삭제 직후의 읽기를 거절하고 삭제 표식은 객체 키를 유지한다');
+select pass('받기 허가가 있을 때만 소유자가 읽고, 다른 계정과 삭제 직후의 읽기를 거절하며 삭제 표식은 객체 키를 유지한다');
 
 select * from finish();
 rollback;

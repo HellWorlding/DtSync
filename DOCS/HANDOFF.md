@@ -128,6 +128,10 @@ Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 �
 
 확장이 지정 설치에 알람을 띄운다(OS 알림 또는 작은 창, 완료·10분 연기, 절전·종료 뒤 놓친 알람). `apps/extension/src/reminders/delivery.ts`, `ActiveReminders.tsx`, `entrypoints/reminder/`, `background.ts`, 권한 alarms·notifications. 서버 변경은 없다. 마지막으로 성공한 검증: 확장 vitest 46건(알람 표시 15건), tsc, `wxt build`, `check-manifest.mjs`. 실제 두 OS 확인과 플래그는 HK가 한다. 다음은 PR-23 사용량 제한이다. 재현: `npm run test --workspace @dtsync/extension`.
 
+**2026-12-12 · PR-23 (GitHub PR #23, 브랜치 `pr/23-usage-limits`, PR-22 위에 쌓음)**
+
+계정별 저장 공간·하루 받기 한도와 사용량 화면을 추가했다. 마이그레이션 `20261212001900_usage.sql`(저장 한도 트리거, `cancel_file`, `authorize_download`와 받기 허가 기반 Storage 읽기 정책, `get_usage`), `packages/shared/src/inbox/usage.ts`, 웹 `apps/web/src/account/Usage.tsx`, 파일 받기 전 허가(`files.ts`)와 보내지 못한 예약 반납(`useFileTransfer.ts`). 기존 `file_access.sql`은 소유자도 허가 뒤에만 읽도록 고쳤다. 마지막으로 성공한 검증: pgTAP `usage.sql` 7/7·`file_access.sql` 6/6, `storage_quota_race.sh` 통과, 웹 vitest 128건, 확장 vitest 46건, 웹 빌드. 재현: 로컬 DB에 마이그레이션을 적용하고 `DTSYNC_RACE_DB_URL=<로컬 DB> bash supabase/tests/race/storage_quota_race.sh`, `npm run test --workspace @dtsync/web`. 운영 DB 적용과 한도 값 결정은 HK가 한다. 남은 위험은 서명 주소로 계량을 건너뛰는 경로(PRD-23 구현 메모). 다음은 PR-24 계정 삭제다.
+
 ## 재개 지점
 
 다음 구현 세션은 [PR-01 웹 세션](PRD/PR-01-web-session.md)의 기존 파일을 확인하고 비밀번호 인증을 완성한다. 첫 시연은 PR-04의 양방향 텍스트 왕복이고 개인 웹 MVP 검수는 PR-11이다. 첫 검수 데이터는 한글·들여쓰기·빈 줄을 포함한 가상 코드다. 같은 계정으로 로그인한 맥과 Windows에서 양방향 원문 복사가 성공하면 결과와 소요 시간을 기록한다. [PR별 기획서](PRD/README.md)

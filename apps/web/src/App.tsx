@@ -12,6 +12,8 @@ import { Reminders } from './reminders/Reminders';
 import { createDevicesApi } from '../../../packages/shared/src/automation/devices';
 import { createJobsApi } from '../../../packages/shared/src/automation/jobs';
 import { createRemindersApi } from '../../../packages/shared/src/reminders/api';
+import { Usage } from './account/Usage';
+import { getUsage } from '../../../packages/shared/src/inbox/usage';
 
 function Account({ client, session }: { client: SupabaseClient; session: Session }) {
   const [sourceLabel, setSourceLabel] = useState(() => getDeviceName(session.user.id));
@@ -20,6 +22,7 @@ function Account({ client, session }: { client: SupabaseClient; session: Session
   // 예약 실행은 아직 만드는 중이라 플래그를 켠 배포에서만 보인다.
   const devices = useMemo(() => import.meta.env.VITE_AUTOMATION_ENABLED === 'true' ? createDevicesApi(client) : null, [client]);
   const jobs = useMemo(() => devices ? createJobsApi(client) : null, [client, devices]);
+  const usageApi = useMemo(() => ({ getUsage: () => getUsage(client) }), [client]);
   const reminders = useMemo(() => import.meta.env.VITE_REMINDERS_ENABLED === 'true' ? createRemindersApi(client) : null, [client]);
 
   async function signOut() {
@@ -38,6 +41,7 @@ function Account({ client, session }: { client: SupabaseClient; session: Session
     <DeviceName userId={session.user.id} onSaved={setSourceLabel} />
     {error && <p role="alert" className="error">{error}</p>}
     <button className="secondary" type="button" onClick={signOut}>로그아웃</button>
+    <Usage api={usageApi} showAi={import.meta.env.VITE_SUMMARY_ENABLED === 'true'} />
   </section><Inbox client={client} sourceLabel={sourceLabel || null} live={live} />
     {devices && <Devices api={devices} />}
     {devices && jobs && <Jobs api={jobs} devicesApi={devices} />}

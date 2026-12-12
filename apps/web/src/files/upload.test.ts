@@ -65,6 +65,7 @@ function fakeServer() {
       sink.onProgress(Math.floor(file.size / 2), file.size);
       await store(key, file);
     },
+    async cancel() {},
   };
   return { transport, calls, faults, objects, reservations };
 }

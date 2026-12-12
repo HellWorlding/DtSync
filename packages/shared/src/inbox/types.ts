@@ -76,6 +76,9 @@ export type InboxErrorCode =
   | 'INVALID_MEDIA_TYPE'
   | 'FILE_SIZE_MISMATCH'
   | 'UPLOAD_OWNER_MISMATCH'
+  // PR-23: 계정 저장 공간·하루 받기 한도
+  | 'STORAGE_LIMIT'
+  | 'DOWNLOAD_LIMIT'
   // 클라이언트 전용: 삭제한 항목의 요청 키로 다시 보낸 경우
   | 'ITEM_DELETED'
   // 클라이언트 전용: 응답을 받지 못한 경우
