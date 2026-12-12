@@ -128,7 +128,11 @@ export async function restoreSession(client: Pick<SupabaseClient, 'auth'>): Prom
   }
 }
 
-/** 이 확장에서만 로그아웃한다. 웹이나 다른 기기의 세션은 그대로 둔다. */
+/**
+ * 이 확장에서만 로그아웃한다. 웹이나 다른 기기의 세션은 그대로 둔다.
+ * scope 'local'은 서버에 요청하기 전에 저장된 세션부터 지운다. 서버 취소가 실패해 { error }가 와도
+ * 이 브라우저에는 세션이 남지 않으므로 반환값은 무시한다. 저장소를 지우지 못한 경우만 예외로 올라온다.
+ */
 export async function signOutExtension(client: Pick<SupabaseClient, 'auth'>): Promise<void> {
   await client.auth.signOut({ scope: 'local' });
 }
