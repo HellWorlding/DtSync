@@ -76,13 +76,15 @@ export function Inbox({ client, sourceLabel }: { client: SupabaseClient; sourceL
     setError('');
     setFallback(null);
     try {
-      const item = await getText(client, id);
+      const { body } = await getText(client, id);
       if (!mounted.current) return;
+      // 파일 항목은 본문이 없다. 파일 받기는 PR-07에서 붙인다.
+      if (body === null) throw new Error('NOT_FOUND');
       try {
-        await navigator.clipboard.writeText(item.body);
+        await navigator.clipboard.writeText(body);
         if (mounted.current) setNotice('복사했습니다.');
       } catch {
-        if (mounted.current) setFallback({ id, body: item.body });
+        if (mounted.current) setFallback({ id, body });
       }
     } catch (reason) {
       if (mounted.current) setError(describeError(reason));

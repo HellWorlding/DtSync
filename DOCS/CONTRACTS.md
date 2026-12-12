@@ -46,4 +46,5 @@ Content-Type: application/json
 - 클라이언트가 같은 보내기를 재시도하면 같은 request_id를 사용한다. 서버는 종류와 불변 입력을 해시해 비교한다. 같은 키·같은 입력은 기존 결과를 돌려주고, 다른 입력은 `REQUEST_CONFLICT`로 거절한다. 사용자가 의도적으로 한 번 더 보내면 새 키를 발급한다.
 - 업로드 응답만 유실되면 동일 id로 finish_file을 먼저 시도한다. 이미 존재하는 파일은 덮어쓰지 않는다. pending 등록 후 24시간이 지나면 정리 작업이 행을 잠그고 만료 처리한다. 정리와 확정이 경합하면 먼저 유효하게 끝난 전이만 허용한다.
 - 삭제 트랜잭션에서 본문·제목·원래 이름을 비운다. 정리 작업은 deleted 객체를 Storage API로 제거하고, 실패 시 같은 키로 재시도한다. 늦게 끝난 업로드로 생긴 고아 객체도 주기적으로 대조해 제거한다. 삭제 표식과 요청 키는 7일 보관 후 정리한다. 자동 재시도 유효 기간은 24시간이다.
+- 서버 RPC 오류 메시지 코드: `UNAUTHENTICATED`, `REQUEST_ID_REQUIRED`, `EMPTY_BODY`, `BODY_TOO_LARGE`, `SOURCE_LABEL_TOO_LONG`, `REQUEST_CONFLICT`, `NOT_FOUND`, `INVALID_CURSOR`, `INVALID_LIMIT`. 삭제한 항목의 요청 키로 다시 보내면 send_text는 오류 없이 `state: "deleted"`를 돌려주고 항목을 되살리지 않는다. 클라이언트는 이를 `ITEM_DELETED`로 다룬다. 타입은 `packages/shared/src/inbox/types.ts`에 있다.
 - 사용자용 오류는 인증 만료, 크기 초과, 업로드 미완료, 요청 충돌, 연결 실패를 구분한다. 다른 소유자의 ID와 없는 ID는 동일한 ‘찾을 수 없음’으로 응답한다. 사용자가 내용을 읽거나 파일을 받으려면 ready 소유자 정책을 통과해야 한다. 백업 보관 기간은 호스팅 결정 시 별도로 정한다.
