@@ -6,6 +6,10 @@
 
 로그인 화면을 `apps/web/src/auth/SignIn.tsx`, 기기 이름을 `apps/web/src/auth/DeviceName.tsx`로 분리했다. `session.ts`의 `signOutHere`는 실시간 구독을 모두 끊은 뒤 이 기기 세션만 지운다. 기기 이름은 앞뒤 공백 제거·80자 제한이며 빈 이름은 저장소에서 지운다. `apps/web/vite.config.ts`는 `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` 외의 `VITE_SUPABASE_*` 변수가 있으면 빌드를 멈춘다. 단위 테스트 `apps/web/src/auth/session.test.ts`(vitest 6건)와 GitHub Actions `web` 워크플로(빌드·단위·Playwright 모의 테스트)를 추가했다. 클라우드 세션에서는 빌드와 단위 테스트만 직접 통과시켰고 Playwright는 CI 결과로 확인한다. 관리자 생성 테스트 계정으로 실제 로그인, 공개 가입 차단, 실기기(맥·Windows·아이폰 Safari·시크릿 창) 확인은 남아 있다.
 
+**2026-12-12 · PR-02 (GitHub PR #2, 브랜치 `pr/02-text-write`, PR-01 위에 쌓음)**
+
+`supabase/tests/send_text.sql`, `inbox_reads.sql`을 pgTAP 형식(`plan`·`pass`·`finish`)으로 바꿨다. 실패 검사는 예외로 중단되어 계획 개수를 채우지 못하므로 `supabase test db`가 실패로 보고한다. 직접 UPDATE로 본문·revision을 바꾸는 시도의 거절도 추가했다. GitHub Actions `db` 워크플로가 로컬 Supabase DB에 마이그레이션 4개를 적용하고 두 파일을 실행해 통과했다(Files=2, Tests=4). 클라우드 세션의 임시 PostgreSQL 16(인증 스키마 흉내)에서 기존 사용자 revision 0 백필, 두 연결 동시 요청의 같은 id·revision 1, 같은 키 다른 본문의 REQUEST_CONFLICT를 확인했다. 128 KiB 경계를 1바이트 줄인 변형 마이그레이션에서는 테스트가 BODY_TOO_LARGE로 실패하는 것도 확인했다.
+
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.
 
 PR-02~04는 아직 완료가 아니다. 로컬 Supabase 빈 DB에 마이그레이션 4개를 적용하고 `supabase/tests/`의 두 SQL 파일을 `psql -v ON_ERROR_STOP=1`로 각각 실행해 통과했다. 가상 계정의 원문·크기 경계·재시도·검색·페이지 이동·계정 격리·삭제를 확인했다. 실제 인증과 두 기기 왕복은 미검증이다. `supabase test db`는 두 파일이 TAP 계획을 출력하지 않아 실패한다. TAP 형식으로 전환하거나 직접 psql 실행 방법을 명시해야 한다.
