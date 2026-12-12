@@ -261,7 +261,7 @@ revoke execute on function private.agent_code_digest(text), private.agent_device
 revoke execute on function public.create_agent_pairing_code(), public.exchange_agent_pairing_code(text, text),
   public.agent_whoami(uuid, text), public.agent_add_project(uuid, text, text),
   public.agent_remove_project(uuid, text, uuid), public.list_agent_devices(), public.revoke_agent_device(uuid)
-  from public;
+  from public, anon, authenticated, service_role;
 grant execute on function public.create_agent_pairing_code(), public.list_agent_devices(), public.revoke_agent_device(uuid)
   to authenticated;
 -- 실행기는 사용자 세션이 없다. 코드나 기기 비밀이 곧 인증이다.
