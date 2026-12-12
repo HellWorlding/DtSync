@@ -42,6 +42,7 @@ function fakeClock() {
       clock.waits.push(ms);
       if (signal?.aborted) return;
       await new Promise(resolve => setImmediate(resolve));
+      if (signal?.aborted) return;
       now += ms;
     },
     jump(ms) { now += ms; },
@@ -53,7 +54,7 @@ function fakeJobs(queue: ClaimedJob[]) {
   const finished: Array<{ attemptId: string } & JobResult> = [];
   const calls: string[] = [];
   const control = {
-    renew: (_count: number): { cancel_requested: boolean } | AgentApiError => ({ cancel_requested: false }),
+    renew: (_count: number): { cancel_requested: boolean } | AgentApiError | Promise<never> => ({ cancel_requested: false }),
     start: (): AgentApiError | null => null,
     finish: (): AgentApiError | null => null,
   };
@@ -73,7 +74,7 @@ function fakeJobs(queue: ClaimedJob[]) {
     },
     async renewJob(_d, _s, attemptId) {
       calls.push(`renew ${attemptId}`);
-      const answer = control.renew(++renewCount);
+      const answer = await control.renew(++renewCount);
       if (answer instanceof AgentApiError) throw answer;
       return { lease_expires_at: new Date().toISOString(), ...answer };
     },
@@ -158,7 +159,8 @@ describe('작업 실행', () => {
     expect(await runOnce(ctx.deps, { leaseSeconds: 60 })).toBe('canceled');
     expect(ctx.jobs.finished.map(f => f.outcome)).toEqual(['canceled']);
     expect(ctx.jobs.calls.filter(call => call.startsWith('renew'))).toHaveLength(2);
-    expect(ctx.clock.waits.slice(0, 2)).toEqual([20_000, 20_000]);
+    // 20초 쉬고 갱신, 갱신 응답은 임대가 끝날 시각(40초 뒤)까지만 기다린다.
+    expect(ctx.clock.waits.slice(0, 4)).toEqual([20_000, 40_000, 20_000, 40_000]);
   });
 
   it('절전 뒤 임대가 끝났으면 CLI를 멈추고 결과를 보내지 않는다(중복 실행 방지)', async () => {
@@ -177,9 +179,40 @@ describe('작업 실행', () => {
     const ctx = await setup([job(1)], untilAborted);
     ctx.jobs.control.renew = () => new AgentApiError('NETWORK');
     expect(await runOnce(ctx.deps, { leaseSeconds: 60 })).toBe('lost');
-    // 20초마다 갱신을 시도하고, 60초가 지난 세 번째 실패에서 멈춘다.
-    expect(ctx.jobs.calls.filter(call => call.startsWith('renew'))).toHaveLength(3);
+    // 20초마다 갱신을 시도하고, 두 번 실패한 뒤 60초가 되면 보내 봐야 늦었으므로 멈춘다.
+    expect(ctx.jobs.calls.filter(call => call.startsWith('renew'))).toHaveLength(2);
   });
+
+  it('갱신 요청이 응답 없이 걸려 있어도 임대 시각이 지나면 잃은 것으로 보고 멈춘다', async () => {
+    const ctx = await setup([job(1)], untilAborted);
+    ctx.jobs.control.renew = () => new Promise<never>(() => undefined);
+    expect(await runOnce(ctx.deps, { leaseSeconds: 60 })).toBe('lost');
+    expect(ctx.jobs.finished).toEqual([]);
+    expect(ctx.jobs.calls.filter(call => call.startsWith('renew'))).toHaveLength(1);
+  }, 2_000);
+
+  it('갱신 요청이 걸려 있는 동안 CLI가 끝나면 기다리지 않고 결과를 보고한다', async () => {
+    let finishCli: (result: CliResult) => void = () => undefined;
+    const ctx = await setup([job(1)], () => new Promise<CliResult>(resolve => { finishCli = resolve; }));
+    ctx.jobs.control.renew = () => { setImmediate(() => finishCli(ok)); return new Promise<never>(() => undefined); };
+    ctx.clock.wait = async (ms, signal) => {
+      // 갱신 마감 대기는 끝나지 않게 둬서(실제 시계처럼) stop()이 걸린 요청을 기다리는지 본다.
+      ctx.clock.waits.push(ms);
+      if (ms === 20_000) { await new Promise(resolve => setImmediate(resolve)); return; }
+      await new Promise<void>(resolve => { if (signal?.aborted) resolve(); else signal?.addEventListener('abort', () => resolve(), { once: true }); });
+    };
+    expect(await runOnce(ctx.deps, { leaseSeconds: 60 })).toBe('succeeded');
+    expect(ctx.jobs.finished.map(f => f.outcome)).toEqual(['succeeded']);
+  }, 2_000);
+
+  it('작업을 받는 사이에 실행기를 끄면 CLI를 띄우지 않고 AGENT_STOPPED로 보고한다', async () => {
+    const stop = new AbortController();
+    const ctx = await setup([job(1)], untilAborted);
+    ctx.jobs.control.start = () => { stop.abort(); return null; };
+    expect(await runOnce(ctx.deps, { stop: stop.signal })).toBe('failed');
+    expect(ctx.cli).not.toHaveBeenCalled();
+    expect(ctx.jobs.finished.map(f => [f.outcome, f.error_code])).toEqual([['failed', 'AGENT_STOPPED']]);
+  }, 2_000);
 
   it('결과를 보내지 못하면 로컬에 남겼다가 다음 실행에서 먼저 보낸다', async () => {
     const ctx = await setup([job(1), job(2)], async () => ok);
