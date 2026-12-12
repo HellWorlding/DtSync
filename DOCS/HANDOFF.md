@@ -104,6 +104,10 @@ Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 �
 
 맥 실행기 등록을 추가했다. 마이그레이션 `20261212001400_agent_devices.sql`(등록 코드·기기·프로젝트 별칭, 기기 비밀 인증), 새 워크스페이스 `apps/agent`(`dtsync-agent pair/status/project add|list|remove/unpair`, 키체인 보관), 웹 `automation/Devices.tsx`(코드 만들기·기기 목록·해지, `VITE_AUTOMATION_ENABLED`일 때만). CI(web.yml)에 실행기 테스트·빌드를 넣었다. 실제 맥 확인은 HK가 한다. 다음은 PR-17 작업 예약과 실행권이다.
 
+**2026-12-12 · PR-17 (GitHub PR #17, 브랜치 `pr/17-queue-state`, PR-16 위에 쌓음)**
+
+작업 예약과 단일 실행권을 추가했다. 마이그레이션 `20261212001500_agent_jobs.sql`(작업·시도 표, 사용자 예약·취소·재개·목록, 실행기 claim·시작·갱신·완료, 매분 정리), 상태 표시값 `packages/shared/src/automation/jobStatus.ts`, 경합 스크립트 `supabase/tests/race/job_claim_race.sh`(CI storage-integration 단계에서 실행). 운영 DB 적용은 HK가 한다. 다음은 PR-18 맥 실행기에서 한 건 실행이다.
+
 ## 재개 지점
 
 다음 구현 세션은 [PR-01 웹 세션](PRD/PR-01-web-session.md)의 기존 파일을 확인하고 비밀번호 인증을 완성한다. 첫 시연은 PR-04의 양방향 텍스트 왕복이고 개인 웹 MVP 검수는 PR-11이다. 첫 검수 데이터는 한글·들여쓰기·빈 줄을 포함한 가상 코드다. 같은 계정으로 로그인한 맥과 Windows에서 양방향 원문 복사가 성공하면 결과와 소요 시간을 기록한다. [PR별 기획서](PRD/README.md)
