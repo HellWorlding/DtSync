@@ -116,6 +116,10 @@ Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 �
 
 웹에서 맥 작업을 예약·확인·취소·재개한다. `apps/web/src/automation/{Jobs,JobForm,JobList}.tsx`, `packages/shared/src/automation/jobs.ts`, 실행 기록 RPC 마이그레이션 `20261212001600_agent_job_history.sql`. 실제 웹→맥→완료 한 건의 이력은 HK가 확인한다. 다음은 PR-20 리마인더 모델이다.
 
+**2026-12-12 · PR-20 (GitHub PR #20, 브랜치 `pr/20-reminder-model`, PR-19 위에 쌓음)**
+
+지정한 Chrome 설치 한 곳에 울리는 알람의 서버 모델과 일정 계산을 추가했다. 마이그레이션 `20261212001700_reminders.sql`(설치 등록·알람·발생 건·완료/연기), `packages/shared/src/reminders/schedule.ts`, 경합 스크립트 `supabase/tests/race/reminder_act_race.sh`. 운영 DB 적용은 HK가 한다. 다음은 PR-21 알람 편집 화면이다.
+
 ## 재개 지점
 
 다음 구현 세션은 [PR-01 웹 세션](PRD/PR-01-web-session.md)의 기존 파일을 확인하고 비밀번호 인증을 완성한다. 첫 시연은 PR-04의 양방향 텍스트 왕복이고 개인 웹 MVP 검수는 PR-11이다. 첫 검수 데이터는 한글·들여쓰기·빈 줄을 포함한 가상 코드다. 같은 계정으로 로그인한 맥과 Windows에서 양방향 원문 복사가 성공하면 결과와 소요 시간을 기록한다. [PR별 기획서](PRD/README.md)
