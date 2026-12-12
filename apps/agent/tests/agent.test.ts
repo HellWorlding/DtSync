@@ -1,0 +1,194 @@
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
+import { loadConfig } from '../src/config';
+import { AgentError, normalizeCode, pair, unpair, type AgentDeps } from '../src/pair';
+import { addProject, canonicalProjectPath, listProjects, removeProject, resolveProject } from '../src/projects';
+import { fileStore, keychainStore, memoryStore, type RunCommand } from '../src/secrets';
+import { fakeServer } from './fakeServer';
+
+const CODE = 'ABCD-EFGH-JKMN';
+let root: string;
+let home: string;
+let work: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'dtsync-agent-'));
+  home = join(root, 'agent-home');
+  work = join(root, 'work');
+  await mkdir(join(work, 'dtsync'), { recursive: true });
+  await mkdir(join(work, 'notes'), { recursive: true });
+});
+afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+
+function setup() {
+  const server = fakeServer();
+  const store = memoryStore();
+  const deps: AgentDeps = { home, store, api: () => server.api };
+  return { server, store, deps };
+}
+
+async function paired() {
+  const ctx = setup();
+  ctx.server.issue(CODE);
+  await pair({ code: CODE, name: '가짜 맥북', url: 'https://fake.supabase.example.test', key: 'sb_publishable_fake' }, ctx.deps);
+  return ctx;
+}
+
+describe('등록', () => {
+  it('코드를 바꿔 기기 ID는 설정에, 비밀은 보관소에 둔다', async () => {
+    const { store, deps } = await paired();
+    const config = await loadConfig(home);
+    expect(config.device?.name).toBe('가짜 맥북');
+    expect(store.data.get(config.device!.id)).toMatch(/^[0-9a-f]{64}$/);
+    const raw = await readFile(join(home, 'config.json'), 'utf8');
+    expect(raw).not.toContain(store.data.get(config.device!.id));
+    expect((await stat(join(home, 'config.json'))).mode & 0o777).toBe(0o600);
+    expect((await stat(home)).mode & 0o777).toBe(0o700);
+    await expect(pair({ code: CODE }, deps)).rejects.toMatchObject({ code: 'ALREADY_PAIRED' });
+  });
+
+  it('같은 코드를 동시에 바꾸면 한 쪽만 등록된다', async () => {
+    const { server } = setup();
+    server.issue(CODE);
+    const homes = [join(root, 'mac-a'), join(root, 'mac-b')];
+    const results = await Promise.allSettled(homes.map(dir =>
+      pair({ code: CODE, name: dir, url: 'https://fake.supabase.example.test', key: 'k' }, { home: dir, store: memoryStore(), api: () => server.api })));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(server.devices.size).toBe(1);
+    const failed = results.find(result => result.status === 'rejected') as PromiseRejectedResult;
+    expect(failed.reason).toMatchObject({ code: 'INVALID_CODE' });
+    const configs = await Promise.all(homes.map(dir => loadConfig(dir)));
+    expect(configs.filter(config => config.device)).toHaveLength(1);
+  });
+
+  it('만료되거나 모양이 틀린 코드는 기기를 만들지 않는다', async () => {
+    const { server, deps } = setup();
+    server.issue(CODE, true);
+    await expect(pair({ code: CODE, url: 'u', key: 'k' }, deps)).rejects.toMatchObject({ code: 'INVALID_CODE' });
+    await expect(pair({ code: 'ABCD-EFGH', url: 'u', key: 'k' }, deps)).rejects.toBeInstanceOf(AgentError);
+    expect((await loadConfig(home)).device).toBeNull();
+    expect(normalizeCode(' abcd efgh-jkmn ')).toBe(CODE);
+    expect(normalizeCode('ABCD-EFGH-JKMO')).toBeNull();
+  });
+
+  it('비밀을 보관하지 못하면 설정에 기기를 남기지 않는다', async () => {
+    const { server, deps } = setup();
+    server.issue(CODE);
+    deps.store.set = async () => { throw new Error('keychain locked'); };
+    await expect(pair({ code: CODE, url: 'u', key: 'k' }, deps)).rejects.toThrow('keychain locked');
+    expect((await loadConfig(home)).device).toBeNull();
+  });
+
+  it('해지된 기기는 서버 호출이 거절되고, unpair는 로컬 정보를 지운다', async () => {
+    const { server, store, deps } = await paired();
+    const id = (await loadConfig(home)).device!.id;
+    server.devices.get(id)!.revoked = true;
+    await expect(listProjects(deps)).rejects.toMatchObject({ code: 'DEVICE_UNAUTHORIZED' });
+    await unpair(deps);
+    expect(store.data.size).toBe(0);
+    expect((await loadConfig(home)).device).toBeNull();
+    await expect(listProjects(deps)).rejects.toMatchObject({ code: 'NOT_PAIRED' });
+  });
+});
+
+describe('프로젝트', () => {
+  it('폴더를 별칭으로 등록하고, 서버에는 경로를 보내지 않는다', async () => {
+    const { server, deps } = await paired();
+    const project = await addProject({ path: 'dtsync', cwd: work, home: root }, deps);
+    expect(project.alias).toBe('dtsync');
+    expect(server.calls.join('\n')).not.toContain(work);
+    const config = await loadConfig(home);
+    expect(config.projects[project.id].path).toBe(await import('node:fs/promises').then(fs => fs.realpath(join(work, 'dtsync'))));
+    expect(await resolveProject(config, project.id)).toBe(config.projects[project.id].path);
+  });
+
+  it('없는 폴더·파일·루트·홈·중복 경로는 받지 않는다', async () => {
+    const { deps } = await paired();
+    await writeFile(join(work, 'file.txt'), 'x');
+    await expect(addProject({ path: 'missing', cwd: work, home: root }, deps)).rejects.toMatchObject({ code: 'NOT_DIRECTORY' });
+    await expect(addProject({ path: 'file.txt', cwd: work, home: root }, deps)).rejects.toMatchObject({ code: 'NOT_DIRECTORY' });
+    await expect(canonicalProjectPath('/', work, root)).rejects.toMatchObject({ code: 'TOO_BROAD' });
+    await expect(canonicalProjectPath(root, work, root)).rejects.toMatchObject({ code: 'TOO_BROAD' });
+    await addProject({ path: 'notes', cwd: work, home: root }, deps);
+    await symlink(join(work, 'notes'), join(work, 'notes-link'));
+    await expect(addProject({ path: 'notes-link', alias: '다른 이름', cwd: work, home: root }, deps)).rejects.toMatchObject({ code: 'ALREADY_ADDED' });
+  });
+
+  it('서버가 보낸 ID나 경로 문자열은 로컬 등록이 없으면 경로로 바뀌지 않는다', async () => {
+    const { server, deps } = await paired();
+    const config = await loadConfig(home);
+    const remote = await server.api.addProject(config.device!.id, (await deps.store.get(config.device!.id))!, '서버에서만');
+    expect(await resolveProject(config, remote.id)).toBeNull();
+    expect(await resolveProject(config, join(work, 'dtsync'))).toBeNull();
+    expect(await resolveProject(config, '__proto__')).toBeNull();
+    const { projects } = await listProjects(deps);
+    expect(projects).toEqual([{ id: remote.id, alias: '서버에서만', path: null, state: 'not-on-this-mac' }]);
+  });
+
+  it('등록 뒤 폴더가 다른 곳을 가리키게 바뀌면 실행 경로로 쓰지 않는다', async () => {
+    const { deps } = await paired();
+    await symlink(join(work, 'notes'), join(work, 'swap'));
+    const project = await addProject({ path: 'dtsync', cwd: work, home: root }, deps);
+    const config = await loadConfig(home);
+    await rm(join(work, 'dtsync'), { recursive: true });
+    await symlink(join(work, 'notes'), join(work, 'dtsync'));
+    expect(await resolveProject(config, project.id)).toBeNull();
+    expect((await listProjects(deps)).projects[0].state).toBe('missing-folder');
+  });
+
+  it('ID나 별칭으로 등록을 지우면 로컬과 서버에서 함께 빠진다', async () => {
+    const { server, deps } = await paired();
+    const project = await addProject({ path: 'notes', cwd: work, home: root }, deps);
+    await removeProject('notes', deps);
+    expect((await loadConfig(home)).projects).toEqual({});
+    expect(server.calls).toContain(`remove ${project.id}`);
+    await expect(removeProject('notes', deps)).rejects.toMatchObject({ code: 'UNKNOWN_PROJECT' });
+  });
+});
+
+describe('비밀 보관소', () => {
+  it('파일 보관소는 본인만 읽는다', async () => {
+    const store = fileStore(home);
+    const id = '00000000-0000-4000-8000-000000000016';
+    await store.set(id, 'a'.repeat(64));
+    expect((await stat(join(home, 'secrets.json'))).mode & 0o777).toBe(0o600);
+    expect(await store.get(id)).toBe('a'.repeat(64));
+    await store.remove(id);
+    expect(await store.get(id)).toBeNull();
+  });
+
+  it('키체인에는 비밀을 명령 인자가 아닌 표준입력으로 넘긴다', async () => {
+    const runs: Array<{ args: string[]; stdin?: string }> = [];
+    const run: RunCommand = async (_file, args, stdin) => { runs.push({ args, stdin }); return { code: 0, stdout: `${'b'.repeat(64)}\n` }; };
+    const store = keychainStore(run);
+    const id = '00000000-0000-4000-8000-000000000016';
+    await store.set(id, 'b'.repeat(64));
+    expect(runs[0].args.join(' ')).not.toContain('b'.repeat(64));
+    expect(runs[0].stdin).toContain('b'.repeat(64));
+    expect(await store.get(id)).toBe('b'.repeat(64));
+    await expect(store.set('not-a-uuid; rm -rf', 'b'.repeat(64))).rejects.toThrow();
+    await expect(store.set(id, 'x -w other')).rejects.toThrow();
+  });
+});
+
+describe('명령줄', () => {
+  it('등록·프로젝트 추가·목록을 사람이 읽는 문구로 알린다', async () => {
+    const { server, deps } = setup();
+    server.issue(CODE);
+    const lines: string[] = [];
+    const io = { out: (line: string) => lines.push(line), err: (line: string) => lines.push(`ERR ${line}`), cwd: work,
+      env: { DTSYNC_SUPABASE_URL: 'https://fake.supabase.example.test', DTSYNC_PUBLISHABLE_KEY: 'sb_publishable_fake' } };
+    expect(await main(['pair', 'abcd-efgh-jkmn', '--name', '가짜 맥북'], deps, io)).toBe(0);
+    expect(await main(['project', 'add', 'notes', '--alias', '메모'], deps, io)).toBe(0);
+    expect(await main(['project', 'list'], deps, io)).toBe(0);
+    expect(await main(['pair', 'abcd-efgh-jkmn'], deps, io)).toBe(1);
+    expect(lines.join('\n')).toContain('메모');
+    expect(lines.join('\n')).toContain('사용 가능');
+    expect(lines.join('\n')).toContain('이미');
+    const secret = [...(deps.store as ReturnType<typeof memoryStore>).data.values()][0];
+    expect(lines.join('\n')).not.toContain(secret);
+  });
+});
