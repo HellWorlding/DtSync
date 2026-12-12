@@ -1,0 +1,22 @@
+:root { color: #1f2a22; background: #f7f8f5; font: 14px/1.45 system-ui, sans-serif; }
+body { margin: 0; width: 360px; }
+main { padding: 14px 16px 16px; display: grid; gap: 10px; }
+header { display: flex; justify-content: space-between; align-items: baseline; }
+.account, small, .description { color: #5d6b61; font-size: 12px; }
+label { font-weight: 600; }
+textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border: 1px solid #c7d2c9; border-radius: 8px; resize: vertical; }
+form { display: grid; gap: 6px; }
+button { font: inherit; padding: 7px 12px; border-radius: 8px; border: 0; color: #fff; background: #41644e; cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+.secondary { color: #41644e; background: transparent; border: 1px solid #c7d2c9; }
+.link { padding: 2px 4px; color: #41644e; background: transparent; }
+.error { color: #a03d32; }
+.row { display: flex; justify-content: space-between; align-items: center; }
+h2 { font-size: 13px; margin: 0; }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px; background: #fff; border-radius: 8px; }
+li div { display: grid; min-width: 0; }
+li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notices { margin: 0; padding: 8px 10px; background: #fff6e5; border-radius: 8px; display: grid; gap: 4px; font-size: 12px; }
+.notice-wrap { padding: 14px 16px 0; }
+.connect { max-width: 420px; margin: 60px auto; }

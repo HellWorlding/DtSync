@@ -1,6 +1,8 @@
--- Run against an isolated local Supabase database after applying the migrations.
+-- pgTAP 테스트: `supabase test db` 로 실행한다. 실패한 검사는 예외로 중단되어 계획한 개수를 채우지 못한다.
 -- All fixture rows and session settings are rolled back.
 begin;
+create extension if not exists pgtap with schema extensions;
+select plan(3);
 
 insert into auth.users (id, email)
 values ('10000000-0000-4000-8000-000000000001', 'pr02-a@example.test'),
@@ -56,7 +58,18 @@ begin
     raise exception 'direct write was allowed';
   exception when insufficient_privilege then null;
   end;
+  begin
+    update public.items set body = 'changed' where owner_id = '10000000-0000-4000-8000-000000000001';
+    raise exception 'direct update was allowed';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.inbox_versions set revision = 0;
+    raise exception 'direct revision update was allowed';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
+select pass('재시도는 같은 응답, 원문·제목 보존, 128 KiB 경계, 빈 본문·초과·직접 쓰기 거절');
 
 select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
 do $$
@@ -68,6 +81,7 @@ begin
     raise exception 'another account can read revisions';
   end if;
 end $$;
+select pass('다른 계정은 항목과 revision을 볼 수 없다');
 
 reset role;
 set local role anon;
@@ -79,4 +93,7 @@ begin
   exception when insufficient_privilege then null;
   end;
 end $$;
+reset role;
+select pass('비인증 호출은 거절된다');
+select * from finish();
 rollback;
