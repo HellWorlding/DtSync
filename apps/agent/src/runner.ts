@@ -123,9 +123,13 @@ export async function runOnce(deps: RunnerDeps, options: RunOptions = {}): Promi
   });
   const onStop = () => abort.abort();
   options.stop?.addEventListener('abort', onStop, { once: true });
+  // 받기·시작 요청을 기다리는 사이에 이미 중지 신호가 왔으면 abort 이벤트가 다시 오지 않으므로 여기서 바로 멈춘다.
+  if (options.stop?.aborted) abort.abort();
   let cli: CliResult;
   try {
-    cli = await deps.cli({ cwd, prompt: job.prompt, sessionId: job.session_id, signal: abort.signal, timeoutMs: options.timeoutMs ?? 30 * 60_000 });
+    cli = abort.signal.aborted
+      ? { kind: 'aborted', summary: null, retryAt: null, errorCode: null }
+      : await deps.cli({ cwd, prompt: job.prompt, sessionId: job.session_id, signal: abort.signal, timeoutMs: options.timeoutMs ?? 30 * 60_000 });
   } finally {
     options.stop?.removeEventListener('abort', onStop);
     await lease.stop();

@@ -21,6 +21,22 @@ export const realClock: Clock = {
 
 export type LeaseEnd = 'cancel-requested' | 'lost' | null;
 
+const EXPIRED = Symbol('lease-expired');
+
+/** promise가 ms 안에 끝나지 않거나 signal이 끊기면 EXPIRED를 돌려준다. 늦게 끝난 promise의 결과는 버린다. */
+async function untilDeadline<T>(promise: Promise<T>, clock: Clock, ms: number, signal: AbortSignal): Promise<T | typeof EXPIRED> {
+  const timer = new AbortController();
+  const onStop = () => timer.abort();
+  signal.addEventListener('abort', onStop, { once: true });
+  promise.catch(() => undefined);
+  try {
+    return await Promise.race([promise, clock.wait(Math.max(0, ms), timer.signal).then((): typeof EXPIRED => EXPIRED)]);
+  } finally {
+    timer.abort();
+    signal.removeEventListener('abort', onStop);
+  }
+}
+
 /**
  * 실행하는 동안 임대를 늘린다. 취소 요청을 받거나 임대를 잃으면 onEnd로 알린다.
  * 절전 등으로 로컬 시계가 임대 만료를 넘겼는데 서버에 확인하지 못하면 잃은 것으로 본다(다른 시도와 겹치지 않게).
@@ -36,11 +52,21 @@ export function keepLease(input: {
     while (!stop.signal.aborted) {
       await input.clock.wait(every, stop.signal);
       if (stop.signal.aborted) return;
+      if (input.clock.now() >= deadline) { input.onEnd('lost'); return; }
       try {
-        const renewed = await input.api.renewJob(input.deviceId, input.secret, input.attemptId, input.leaseSeconds);
-        deadline = input.clock.now() + input.leaseSeconds * 1000;
+        // 갱신 요청이 걸려 있어도 임대가 끝날 시각이 되면 기다리지 않고 잃은 것으로 보고, stop()도 바로 돌아오게 한다.
+        const sentAt = input.clock.now();
+        const renewed = await untilDeadline(
+          input.api.renewJob(input.deviceId, input.secret, input.attemptId, input.leaseSeconds),
+          input.clock, deadline - sentAt, stop.signal,
+        );
+        if (stop.signal.aborted) return;
+        if (renewed === EXPIRED) { input.onEnd('lost'); return; }
+        // 서버는 요청을 받은 시각부터 늘리므로, 보낸 시각을 기준으로 잡아 늦게 온 응답으로 마감을 늘려 잡지 않는다.
+        deadline = sentAt + input.leaseSeconds * 1000;
         if (renewed.cancel_requested) { input.onEnd('cancel-requested'); return; }
       } catch (error) {
+        if (stop.signal.aborted) return;
         const code = error instanceof AgentApiError ? error.code : 'SERVER';
         if (code === 'LEASE_EXPIRED' || code === 'STALE_ATTEMPT' || code === 'CANCELED' || code === 'ATTEMPT_NOT_FOUND' || code === 'DEVICE_UNAUTHORIZED') {
           input.onEnd('lost');
