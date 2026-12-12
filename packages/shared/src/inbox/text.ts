@@ -1,26 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { InboxCursor, InboxItemDetail, InboxItemSummary, InboxPage, SentText } from './types';
 
-export interface InboxItem {
-  id: string;
-  kind: 'text' | 'file';
-  title: string;
-  preview: string | null;
-  source_label: string | null;
-  ready_at: string;
-  stored_bytes: number | null;
-}
-
-export interface TextItem {
-  id: string;
-  kind: 'text';
-  body: string;
-}
-
-export interface InboxPage {
-  items: InboxItem[];
-  next_cursor: { ready_at: string; id: string } | null;
-  revision: number;
-}
+export type { InboxItemDetail, InboxPage } from './types';
+/** 목록 한 줄. 이전 이름을 유지한다. */
+export type InboxItem = InboxItemSummary;
 
 export async function sendText(client: SupabaseClient, requestId: string, body: string, sourceLabel: string | null) {
   const { data, error } = await client.rpc('send_text', {
@@ -29,19 +12,26 @@ export async function sendText(client: SupabaseClient, requestId: string, body: 
     p_source_label: sourceLabel,
   });
   if (error) throw error;
-  if (!data || data.state !== 'ready') throw new Error('ITEM_DELETED');
+  const sent = data as SentText | null;
+  if (!sent || sent.state !== 'ready') throw new Error('ITEM_DELETED');
+  return sent;
 }
 
-export async function listItems(client: SupabaseClient): Promise<InboxPage> {
-  const { data, error } = await client.rpc('list_items', { p_q: null, p_cursor: null, p_limit: 30 });
+export const PAGE_SIZE = 30;
+
+/** 목록 한 쪽. q는 제목·파일 이름·본문의 부분 문자열(대소문자 무시), cursor는 앞 쪽의 next_cursor다. */
+export async function listItems(client: SupabaseClient,
+  options: { q?: string | null; cursor?: InboxCursor | null; limit?: number } = {}): Promise<InboxPage> {
+  const q = options.q?.trim() ? options.q : null;
+  const { data, error } = await client.rpc('list_items', { p_q: q, p_cursor: options.cursor ?? null, p_limit: options.limit ?? PAGE_SIZE });
   if (error) throw error;
   return data as InboxPage;
 }
 
-export async function getText(client: SupabaseClient, id: string): Promise<TextItem> {
+export async function getText(client: SupabaseClient, id: string): Promise<InboxItemDetail> {
   const { data, error } = await client.rpc('get_item', { p_id: id });
   if (error) throw error;
-  return data as TextItem;
+  return data as InboxItemDetail;
 }
 
 export async function deleteItem(client: SupabaseClient, id: string): Promise<void> {
@@ -54,8 +44,13 @@ export function describeError(error: unknown): string {
     ? String(error.message) : '';
   if (message.includes('REQUEST_CONFLICT')) return '이 전송 요청이 다른 내용과 충돌했습니다. 내용을 수정한 뒤 다시 보내 주세요.';
   if (message.includes('NOT_FOUND')) return '항목을 찾을 수 없습니다. 목록을 새로고침해 주세요.';
-  if (message.includes('JWT') || message.includes('AUTH_REQUIRED') || message.includes('UNAUTHENTICATED')) return '로그인이 만료되었습니다. 다시 로그인해 주세요.';
+  if (message.includes('JWT') || message.includes('UNAUTHENTICATED')) return '로그인이 만료되었습니다. 다시 로그인해 주세요.';
   if (message.includes('ITEM_DELETED')) return '이미 삭제된 전송입니다. 내용을 수정한 뒤 다시 보내 주세요.';
-  if (message.includes('TOO_LARGE')) return '텍스트는 128 KiB까지 보낼 수 있습니다.';
+  if (message.includes('BODY_TOO_LARGE')) return '텍스트는 128 KiB까지 보낼 수 있습니다.';
+  if (message.includes('SOURCE_LABEL_TOO_LONG')) return '기기 이름은 80자까지 쓸 수 있습니다.';
+  if (message.includes('FILE_TOO_LARGE')) return '파일은 20 MiB까지 보낼 수 있습니다.';
+  if (message.includes('FILE_SIZE_MISMATCH')) return '업로드한 파일 크기가 예약과 다릅니다. 파일을 다시 보내 주세요.';
+  if (message.includes('EMPTY_FILE_NAME') || message.includes('FILE_NAME_TOO_LONG')) return '파일 이름은 1~255자여야 합니다.';
+  if (message.includes('EMPTY_BODY')) return '보낼 내용을 입력해 주세요.';
   return '요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.';
 }
