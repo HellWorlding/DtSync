@@ -196,8 +196,11 @@ describe('팝업 보내기와 복사', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '보내기' }));
     await waitFor(() => expect(server.calls.filter(c => c.path === '/rest/v1/rpc/send_text')).toHaveLength(2));
+    await waitFor(() => expect((draft as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(draft, { target: { value: '팝업에서 보낸 가상 메모!' } });
     fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+    // 응답을 기다리는 동안 입력란을 잠가, 성공 뒤 초안을 비울 때 새로 쓴 내용이 지워지지 않게 한다.
+    expect((draft as HTMLTextAreaElement).disabled).toBe(true);
     expect(await screen.findByText('보냈습니다.')).toBeTruthy();
 
     const sends = server.calls.filter(c => c.path === '/rest/v1/rpc/send_text').map(c => c.body!);
