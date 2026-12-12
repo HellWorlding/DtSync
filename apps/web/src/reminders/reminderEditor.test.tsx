@@ -209,6 +209,69 @@ describe('알람 편집', () => {
     expect(screen.getByText('아직 만든 알람이 없습니다.')).toBeTruthy();
   });
 
+  it('이미 울린 일회 알람도 제목·보여 줄 방식만 고칠 수 있고, 시각을 바꾸면 앞으로의 시각이어야 한다', async () => {
+    const due: Reminder = {
+      id: 'rem-due', target_id: 't1', title: '약 먹기', kind: 'once', once_date: '2026-12-11', weekdays: [],
+      local_time: '14:50', time_zone: 'Asia/Seoul', delivery: 'notification', active: true,
+      created_at: '2026-12-10T00:00:00Z', finished_at: null,
+      next: { occurrence_id: 'occ-due', scheduled_for: '2026-12-11T05:50:00Z', fire_at: '2026-12-11T06:00:00Z' },
+    };
+    const { api } = fakeApi(two, { list: vi.fn(async () => [due]) });
+    render(<Reminders api={api} now={() => NOW} />);
+    const item = (await screen.findByText('약 먹기')).closest('li')!;
+    fireEvent.click(within(item).getByRole('button', { name: '약 먹기 고치기' }));
+    const form = await screen.findByRole('form', { name: '알람 고치기' });
+    fireEvent.change(within(form).getByLabelText('제목'), { target: { value: '약 먹기(저녁)' } });
+    fireEvent.click(within(form).getByLabelText('팝업 창'));
+    fireEvent.change(within(form).getByLabelText('시각'), { target: { value: '14:40' } });
+    fireEvent.click(within(form).getByRole('button', { name: '고친 내용 저장' }));
+    expect(await within(form).findByText(/지난 시각입니다/)).toBeTruthy();
+    expect(api.update).not.toHaveBeenCalled();
+
+    fireEvent.change(within(form).getByLabelText('시각'), { target: { value: '14:50' } });
+    vi.mocked(api.update).mockResolvedValueOnce({ ...due, title: '약 먹기(저녁)', delivery: 'popup' });
+    fireEvent.click(within(form).getByRole('button', { name: '고친 내용 저장' }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.update).mock.calls[0]).toEqual(['rem-due', {
+      targetId: 't1', title: '약 먹기(저녁)', delivery: 'popup',
+      rule: { kind: 'once', date: '2026-12-11', time: '14:50', timeZone: 'Asia/Seoul' },
+    }]);
+    expect(await screen.findByText('고친 내용을 저장했습니다.')).toBeTruthy();
+  });
+
+  it('만들기·지우기 전에 시작한 다시 읽기가 늦게 와도 결과를 덮지 않는다', async () => {
+    const { api } = fakeApi(two);
+    render(<Reminders api={api} now={() => NOW} />);
+    await screen.findByRole('form', { name: '새 알람' });
+    // 창 포커스로 시작한 읽기를 붙잡아 둔다. 그때의 목록은 비어 있다.
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(api.list).mockImplementationOnce(async () => { await held; return []; });
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+
+    await fillWeekly('스트레칭', '16:00');
+    fireEvent.click(screen.getByRole('button', { name: '알람 만들기' }));
+    expect(await screen.findByText('알람을 만들었습니다.')).toBeTruthy();
+    release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.getByText('스트레칭')).toBeTruthy();
+
+    // 지우기 전에 시작한 읽기가 지운 알람을 들고 늦게 와도 되살리지 않는다.
+    const before = await api.list();
+    let releaseAgain!: () => void;
+    const heldAgain = new Promise<void>(resolve => { releaseAgain = resolve; });
+    vi.mocked(api.list).mockImplementationOnce(async () => { await heldAgain; return before; });
+    window.dispatchEvent(new Event('focus'));
+    const item = screen.getByText('스트레칭').closest('li')!;
+    fireEvent.click(within(item).getByRole('button', { name: '스트레칭 지우기' }));
+    fireEvent.click(within(item).getByRole('button', { name: '정말 지우기' }));
+    expect(await screen.findByText('‘스트레칭’ 알람을 지웠습니다.')).toBeTruthy();
+    releaseAgain();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.queryByText('스트레칭')).toBeNull();
+  });
+
   it('끝난 일회 알람은 끝났다고 보이고, 규칙을 다시 읽어 고칠 수 있다', () => {
     const finished: Reminder = {
       id: 'r', target_id: 't1', title: '지난 약', kind: 'once', once_date: '2026-12-01', weekdays: [], local_time: '08:00',

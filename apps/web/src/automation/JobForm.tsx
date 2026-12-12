@@ -39,10 +39,16 @@ export function JobForm({ api, devices, onScheduled }: { api: JobsApi; devices: 
     if (when === 'later') {
       notBefore = localInputToUtc(at);
       if (!notBefore) { setError('실행 시각을 골라 주세요.'); return; }
-      if (Date.parse(notBefore) <= Date.now()) { setError('지난 시각입니다. 지금 실행하려면 ‘바로’를 고르세요.'); return; }
     }
     const key = JSON.stringify([device.id, project.id, prompt, notBefore]);
-    const requestId = pending?.key === key ? pending.id : newRequestId();
+    const retry = pending?.key === key;
+    // 지난 시각 검사는 새 요청에만 한다. 앞서 보낸 요청이 서버에 닿았는데 응답만 잃었다면,
+    // 시각이 지난 뒤에도 같은 입력·같은 ID로 다시 보내야 서버가 그 예약을 돌려준다(새 ID면 두 번 실행될 수 있다).
+    if (!retry && notBefore && Date.parse(notBefore) <= Date.now()) {
+      setError('지난 시각입니다. 지금 실행하려면 ‘바로’를 고르세요.');
+      return;
+    }
+    const requestId = retry ? pending.id : newRequestId();
     setPending({ key, id: requestId });
     setBusy(true);
     try {
