@@ -13,7 +13,7 @@ declare
   current_revision bigint;
 begin
   if actor is null then
-    raise exception using errcode = '28000', message = 'AUTH_REQUIRED';
+    raise exception using errcode = '28000', message = 'UNAUTHENTICATED';
   end if;
   if $1 is null then
     raise exception using errcode = '22023', message = 'REQUEST_ID_REQUIRED';
