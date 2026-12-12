@@ -63,6 +63,7 @@ test('같은 계정 두 기기가 텍스트·파일을 새로고침 없이 주�
   await expect(row(windows, title)).toBeVisible({ timeout: 15_000 });
   evidence.push(`텍스트 저장 알림 → 다른 기기 표시 ${Date.now() - savedAt}ms(폴링 간격 이하로 짧으면 실시간 신호)`);
   await row(windows, title).getByRole('button', { name: '복사', exact: true }).click();
+  await expect(inbox(windows).getByText('복사했습니다.')).toBeVisible();
   expect(await windows.evaluate(() => navigator.clipboard.readText())).toBe(original);
 
   // 2. Windows → 맥 파일. 한글·공백 이름과 SHA-256이 그대로다.
