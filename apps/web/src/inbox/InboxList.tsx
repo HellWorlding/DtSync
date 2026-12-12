@@ -1,12 +1,16 @@
 import type { InboxItem } from '../../../../packages/shared/src/inbox/text';
 import { TextActions } from './TextActions';
+import { FileActions } from './FileActions';
+import { formatBytes } from '../files/useFileInput';
 
-export function InboxList({ items, loading, fallback, onCopy, onDelete }: {
+export function InboxList({ items, loading, fallback, downloading = null, onCopy, onDelete, onDownload = () => {} }: {
   items: InboxItem[];
   loading: boolean;
   fallback: { id: string; body: string } | null;
+  downloading?: string | null;
   onCopy: (id: string) => void;
   onDelete: (id: string) => void;
+  onDownload?: (id: string) => void;
 }) {
   return <>
     <h3>최근 항목</h3>
@@ -16,10 +20,13 @@ export function InboxList({ items, loading, fallback, onCopy, onDelete }: {
       {items.map(item => <li key={item.id}>
         <div className="item-meta"><span>{item.source_label || '기기'}</span><time dateTime={item.ready_at}>{new Date(item.ready_at).toLocaleString()}</time></div>
         <strong>{item.title}</strong>
+        {item.kind === 'file' && item.stored_bytes !== null && <span className="item-size">{formatBytes(item.stored_bytes)}</span>}
         {item.preview && <p className="item-preview">{item.preview}</p>}
         {item.kind === 'text' && <TextActions id={item.id}
           fallbackBody={fallback?.id === item.id ? fallback.body : null}
           onCopy={() => onCopy(item.id)} onDelete={() => onDelete(item.id)} />}
+        {item.kind === 'file' && <FileActions downloading={downloading === item.id}
+          onDownload={() => onDownload(item.id)} onDelete={() => onDelete(item.id)} />}
       </li>)}
     </ul>
   </>;

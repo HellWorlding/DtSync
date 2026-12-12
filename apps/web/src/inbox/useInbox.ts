@@ -88,7 +88,7 @@ export function useInbox(client: SupabaseClient, sourceLabel: string | null) {
     try {
       const { body } = await getText(client, id);
       if (!mounted.current) return;
-      // 파일 항목은 본문이 없다. 파일 받기는 PR-07에서 붙인다.
+      // 파일 항목은 본문이 없다. 파일은 내려받기로 받는다.
       if (body === null) throw new Error('NOT_FOUND');
       try {
         await navigator.clipboard.writeText(body);
@@ -114,5 +114,11 @@ export function useInbox(client: SupabaseClient, sourceLabel: string | null) {
     }
   }
 
-  return { draft, setDraft, send, sending, items, loading, refresh, error, loadError, notice, fallback, copy, remove };
+  /** 파일 전송처럼 다른 흐름이 끝났을 때 알림을 띄운다. */
+  function announce(message: string) {
+    setError('');
+    setNotice(message);
+  }
+
+  return { draft, setDraft, send, sending, items, loading, refresh, error, loadError, notice, announce, fallback, copy, remove };
 }
