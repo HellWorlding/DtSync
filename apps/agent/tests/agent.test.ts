@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir, uptime } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentApiError } from '../src/api';
@@ -216,6 +216,32 @@ describe('설정 잠금', () => {
     await writeFile(join(home, 'config.lock'), '999999999\n');
     await expect(withConfigLock(home, async () => 'taken', { waitMs: 150, pollMs: 20 })).resolves.toBe('taken');
     await expect(stat(join(home, 'config.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('살아 있는 명령의 잠금은 오래돼도 넘겨받지 않는다', async () => {
+    await mkdir(home, { recursive: true });
+    const lock = join(home, 'config.lock');
+    const boot = Math.round(Date.now() - uptime() * 1000);
+    await writeFile(lock, `${process.pid} live-owner ${boot}\n`);
+    const hourAgo = new Date(Date.now() - 60 * 60_000);
+    await utimes(lock, hourAgo, hourAgo);
+    await expect(withConfigLock(home, async () => 'x', { waitMs: 150, pollMs: 20 })).rejects.toBeInstanceOf(ConfigBusyError);
+    expect((await readFile(lock, 'utf8')).trim()).toBe(`${process.pid} live-owner ${boot}`);
+  });
+
+  it('재부팅 전에 남은 잠금은 같은 프로세스 번호가 살아 있어도 넘겨받는다', async () => {
+    await mkdir(home, { recursive: true });
+    const before = Math.round(Date.now() - uptime() * 1000) - 3 * 24 * 60 * 60_000;
+    await writeFile(join(home, 'config.lock'), `${process.pid} before-reboot ${before}\n`);
+    await expect(withConfigLock(home, async () => 'taken', { waitMs: 150, pollMs: 20 })).resolves.toBe('taken');
+  });
+
+  it('기다리지 않는 잠금도 끝난 프로세스의 잠금을 치운 뒤 바로 잡는다', async () => {
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, 'config.lock'), '999999999\n');
+    await expect(withConfigLock(home, async () => 'now', { waitMs: 0 })).resolves.toBe('now');
+    await writeFile(join(home, 'config.lock'), `${process.pid}\n`);
+    await expect(withConfigLock(home, async () => 'x', { waitMs: 0 })).rejects.toBeInstanceOf(ConfigBusyError);
   });
 
   it('끝난 프로세스의 잠금을 여러 프로세스가 동시에 넘겨받으려 해도 한 번에 하나만 들어간다', async () => {
