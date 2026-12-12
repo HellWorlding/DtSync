@@ -19,3 +19,7 @@ textarea:focus { outline: 2px solid #67977b; outline-offset: 1px; }
 .file-picked img { display: block; max-width: 100%; max-height: 240px; border-radius: 8px; margin-bottom: 8px; }
 .file-picked progress { width: 100%; }
 .item-size { margin-left: 8px; color: #718078; font-size: 13px; }
+
+.inbox-search { display: flex; gap: 0.5rem; align-items: center; margin: 1rem 0 0.5rem; }
+.inbox-search input { flex: 1; min-width: 0; }
+.inbox-more { margin-top: 0.75rem; width: 100%; }

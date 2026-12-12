@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { deleteItem, describeError, getText, listItems, sendText, type InboxItem } from '../../../../packages/shared/src/inbox/text';
+import type { InboxCursor } from '../../../../packages/shared/src/inbox/types';
 
 export const MAX_TEXT_BYTES = 128 * 1024;
 
@@ -28,15 +29,26 @@ export function useInbox(client: SupabaseClient, sourceLabel: string | null) {
   const appliedRevision = useRef(-1);
   const requestedRevision = useRef(-1);
 
+  // 지금 검색어와 다음 쪽 커서. 검색어가 바뀌거나 새 revision이 오면 첫 쪽부터 다시 읽는다.
+  const [query, setQuery] = useState('');
+  const queryRef = useRef('');
+  const [nextCursor, setNextCursor] = useState<InboxCursor | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const moreSequence = useRef(0);
+
   const refresh = useCallback(async () => {
     const sequence = ++loadSequence.current;
+    // 첫 쪽을 다시 읽으면 진행 중인 '더 보기'는 버린다.
+    moreSequence.current++;
+    setLoadingMore(false);
     setLoading(true);
     try {
-      const page = await listItems(client);
+      const page = await listItems(client, { q: queryRef.current });
       // 겹친 조회는 마지막에 시작한 것만 반영하고, 이미 반영한 것보다 오래된 목록은 버린다.
       if (mounted.current && sequence === loadSequence.current && page.revision >= appliedRevision.current) {
         appliedRevision.current = page.revision;
         setItems(page.items);
+        setNextCursor(page.next_cursor);
         setLoadError('');
       }
     } catch (reason) {
@@ -48,6 +60,47 @@ export function useInbox(client: SupabaseClient, sourceLabel: string | null) {
       if (mounted.current && sequence === loadSequence.current) setLoading(false);
     }
   }, [client]);
+
+  /** 검색어를 바꾼다. 지난 검색의 쪽과 늦게 오는 응답은 버리고 첫 쪽부터 읽는다. */
+  const search = useCallback((next: string) => {
+    if (next === queryRef.current) return;
+    queryRef.current = next;
+    setQuery(next);
+    setItems([]);
+    setNextCursor(null);
+    void refresh();
+  }, [refresh]);
+
+  /**
+   * 다음 쪽을 붙인다. 읽는 사이에 첫 쪽을 다시 읽기 시작했거나(검색 변경·새 revision),
+   * 응답의 revision이 화면보다 새로우면(그 사이 추가·삭제) 붙이지 않고 첫 쪽부터 다시 읽는다.
+   */
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    const generation = loadSequence.current;
+    const sequence = ++moreSequence.current;
+    const cursor = nextCursor;
+    setLoadingMore(true);
+    try {
+      const page = await listItems(client, { q: queryRef.current, cursor });
+      if (!mounted.current || sequence !== moreSequence.current || generation !== loadSequence.current) return;
+      if (page.revision !== appliedRevision.current) {
+        requestedRevision.current = Math.max(requestedRevision.current, page.revision);
+        void refresh();
+        return;
+      }
+      setItems(current => {
+        const seen = new Set(current.map(item => item.id));
+        return [...current, ...page.items.filter(item => !seen.has(item.id))];
+      });
+      setNextCursor(page.next_cursor);
+      setLoadError('');
+    } catch (reason) {
+      if (mounted.current && sequence === moreSequence.current) setLoadError(describeError(reason));
+    } finally {
+      if (mounted.current && sequence === moreSequence.current) setLoadingMore(false);
+    }
+  }, [client, nextCursor, loadingMore, refresh]);
 
   /**
    * 실시간 신호·폴링·포커스 때 부른다. 이미 반영했거나 읽는 중인 revision의 신호(중복·늦게 온 신호)는 건너뛴다.
@@ -146,5 +199,5 @@ export function useInbox(client: SupabaseClient, sourceLabel: string | null) {
     setNotice('');
   }
 
-  return { draft, setDraft, send, sending, items, loading, refresh, signal, error, loadError, notice, announce, clearNotice, fallback, copy, remove };
+  return { draft, setDraft, send, sending, items, loading, refresh, signal, query, search, nextCursor, loadingMore, loadMore, error, loadError, notice, announce, clearNotice, fallback, copy, remove };
 }
