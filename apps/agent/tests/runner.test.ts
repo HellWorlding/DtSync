@@ -183,6 +183,20 @@ describe('작업 실행', () => {
     expect(ctx.jobs.calls.filter(call => call.startsWith('renew'))).toHaveLength(2);
   });
 
+  it('갱신이 늦게 실패하면 다음 시도까지 임대가 남은 만큼만 기다린다', async () => {
+    const ctx = await setup([job(1)], untilAborted);
+    const start = ctx.clock.now();
+    ctx.jobs.control.renew = count => {
+      if (count === 1) return { cancel_requested: false }; // 20초에 갱신, 임대는 80초까지
+      ctx.clock.jump(30_000); // 40초에 보낸 갱신이 30초 걸려 실패(70초)
+      return new AgentApiError('NETWORK');
+    };
+    expect(await runOnce(ctx.deps, { leaseSeconds: 60 })).toBe('lost');
+    // 20초를 다 쉬면 임대가 끝난 90초까지 실행하게 된다. 남은 10초만 쉬고 80초에 멈춘다.
+    expect(ctx.clock.waits).toContain(10_000);
+    expect(ctx.clock.now() - start).toBe(80_000);
+  });
+
   it('갱신 요청이 응답 없이 걸려 있어도 임대 시각이 지나면 잃은 것으로 보고 멈춘다', async () => {
     const ctx = await setup([job(1)], untilAborted);
     ctx.jobs.control.renew = () => new Promise<never>(() => undefined);
@@ -278,6 +292,12 @@ describe('작업 실행', () => {
     await writeFile(join(home, 'runner.lock'), `${process.pid}\n`, { mode: 0o600 });
     await expect(runLoop(ctx.deps, { once: true })).rejects.toBeInstanceOf(RunnerBusyError);
     await rm(join(home, 'runner.lock'));
+
+    // 강제로 꺼진 이전 루프의 잠금은 기다리지 않고 치운 뒤 바로 잡는다.
+    await writeFile(join(home, 'runner.lock'), '999999999\n', { mode: 0o600 });
+    await runLoop(ctx.deps, { once: true });
+    expect(ctx.jobs.finished.map(f => f.attemptId)).toEqual([job(1).attempt_id]);
+    await expect(stat(join(home, 'runner.lock'))).rejects.toThrow();
 
     const stop = new AbortController();
     ctx.deps.log = line => { if (line.includes('succeeded') && line.includes(job(2).job_id)) stop.abort(); };

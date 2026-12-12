@@ -50,7 +50,8 @@ export function keepLease(input: {
   let deadline = input.startedAt + input.leaseSeconds * 1000;
   const loop = (async () => {
     while (!stop.signal.aborted) {
-      await input.clock.wait(every, stop.signal);
+      // 실패한 뒤에도 임대가 끝날 시각을 넘겨 쉬지 않는다. 그 시각이 되면 아래에서 잃은 것으로 보고 멈춘다.
+      await input.clock.wait(Math.max(0, Math.min(every, deadline - input.clock.now())), stop.signal);
       if (stop.signal.aborted) return;
       if (input.clock.now() >= deadline) { input.onEnd('lost'); return; }
       try {
