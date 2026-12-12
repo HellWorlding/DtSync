@@ -163,7 +163,7 @@ function RecentInbox({ client, email, clipboard, webUrl, onSignOut }: {
     <header><strong>DTSync</strong><span className="account">{email}</span></header>
     <form onSubmit={event => { event.preventDefault(); void send(); }}>
       <label htmlFor="draft">보낼 텍스트</label>
-      <textarea id="draft" rows={4} value={draft}
+      <textarea id="draft" rows={4} value={draft} disabled={sending}
         onChange={event => { request.current = null; setDraft(event.target.value); setNotice(''); }} />
       <button type="submit" disabled={sending}>{sending ? '보내는 중…' : '보내기'}</button>
     </form>

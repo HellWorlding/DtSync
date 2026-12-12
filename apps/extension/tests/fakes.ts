@@ -33,11 +33,14 @@ export function fakeServer(options: {
   texts?: Record<string, string>;
   refreshOk?: boolean;
   sendFailures?: number;
+  /** 이 본문의 첫 전송만 연결 오류로 실패시킨다. */
+  failOnce?: string[];
   verify?: ReturnType<typeof fakeSession>;
   holdList?: string;
 } = {}) {
   const calls: Call[] = [];
   let sendFailures = options.sendFailures ?? 0;
+  const failOnce = [...(options.failOnce ?? [])];
   let releaseHeld: (() => void) | null = null;
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
@@ -63,6 +66,8 @@ export function fakeServer(options: {
     }
     if (url.pathname === '/rest/v1/rpc/send_text') {
       if (sendFailures > 0) { sendFailures -= 1; throw new TypeError('Failed to fetch'); }
+      const failIndex = failOnce.indexOf(String(body?.p_body));
+      if (failIndex >= 0) { failOnce.splice(failIndex, 1); throw new TypeError('Failed to fetch'); }
       return json(200, { id: 'new-item', state: 'ready', revision: 2 });
     }
     return json(404, { message: 'not found' });
