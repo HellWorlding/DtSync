@@ -5,7 +5,8 @@ import { describeConnectError, restoreSession, signOutExtension } from '../../sr
 
 export const RECENT_LIMIT = 10;
 const MAX_TEXT_BYTES = 131072;
-export const SOURCE_LABEL = 'Chrome 확장';
+import { SOURCE_LABEL } from '../../src/selection';
+export { SOURCE_LABEL };
 
 export interface PopupProps {
   client: SupabaseClient;
@@ -13,13 +14,22 @@ export interface PopupProps {
   connect(): Promise<Session>;
   clipboard: Pick<Clipboard, 'writeText'>;
   webUrl: string;
+  /** 마지막 우클릭 결과·단축키 안내처럼 열 때 한 번 보여 줄 문구. */
+  loadNotices?(): Promise<string[]>;
 }
 
-export function Popup({ client, connect, clipboard, webUrl }: PopupProps) {
+export function Popup({ client, connect, clipboard, webUrl, loadNotices }: PopupProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState('');
+  const [notices, setNotices] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    loadNotices?.().then(next => { if (active) setNotices(next); }, () => undefined);
+    return () => { active = false; };
+  }, [loadNotices]);
 
   useEffect(() => {
     let active = true;
@@ -59,18 +69,23 @@ export function Popup({ client, connect, clipboard, webUrl }: PopupProps) {
     }
   }
 
+  const noticeList = notices.length > 0 && <ul className="notices" aria-label="알림">
+    {notices.map(text => <li key={text}>{text}</li>)}</ul>;
+
   if (loading) return <main><p role="status">계정을 확인하는 중입니다.</p></main>;
   if (!session) {
     return <main>
       <header><strong>DTSync</strong></header>
+      {noticeList}
       <p className="description">웹에 로그인한 계정으로 이 확장을 연결합니다.</p>
       {error && <p role="alert" className="error">{error}</p>}
       <button type="button" onClick={startConnect} disabled={connecting}>{connecting ? '연결 중…' : '웹에서 연결'}</button>
     </main>;
   }
   // 계정이 바뀌면 key가 바뀌어 이전 계정의 목록·초안·요청 ID를 모두 버린다.
-  return <RecentInbox key={session.user.id} client={client} email={session.user.email}
-    clipboard={clipboard} webUrl={webUrl} onSignOut={signOut} />;
+  return <>{noticeList && <div className="notice-wrap">{noticeList}</div>}
+    <RecentInbox key={session.user.id} client={client} email={session.user.email}
+      clipboard={clipboard} webUrl={webUrl} onSignOut={signOut} /></>;
 }
 
 function RecentInbox({ client, email, clipboard, webUrl, onSignOut }: {

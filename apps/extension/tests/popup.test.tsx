@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AUTH_STORAGE_KEY, challengeOf, connect, ConnectError, createExtensionClient, type StorageArea } from '../src/auth';
+import { fakeServer, fakeSession, item, memoryArea } from './fakes';
 import { Popup, RECENT_LIMIT, SOURCE_LABEL } from '../entrypoints/popup/App';
 
 const URL_BASE = 'https://pr12.supabase.example.test';
@@ -10,75 +11,6 @@ const EXT = 'abcdefghijklmnopabcdefghijklmnop';
 const REDIRECT = `https://${EXT}.chromiumapp.org/`;
 
 afterEach(cleanup);
-
-/** chrome.storage.local을 흉내 낸다. 팝업을 닫았다 열어도 남는 저장소다. */
-function memoryArea(): StorageArea & { data: Map<string, unknown> } {
-  const data = new Map<string, unknown>();
-  return {
-    data,
-    async get(key) { return data.has(key) ? { [key]: data.get(key) } : {}; },
-    async set(items) { for (const [k, v] of Object.entries(items)) data.set(k, v); },
-    async remove(key) { data.delete(key); },
-  };
-}
-
-function fakeSession(userId: string, email: string, expiresIn = 3600) {
-  const now = Math.floor(Date.now() / 1000);
-  return {
-    access_token: `access-${userId}`, refresh_token: `refresh-${userId}`, token_type: 'bearer',
-    expires_in: expiresIn, expires_at: now + expiresIn,
-    user: { id: userId, email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() },
-  };
-}
-
-function item(id: string, title: string, kind: 'text' | 'file' = 'text') {
-  return { id, kind, title, preview: title, source_label: '맥북', ready_at: new Date().toISOString(), stored_bytes: null };
-}
-
-interface Call { path: string; token: string | null; body: Record<string, unknown> | null }
-
-/** Supabase REST·Auth를 흉내 내는 가상 서버. 토큰마다 다른 계정의 목록을 준다. */
-function fakeServer(options: {
-  lists?: Record<string, ReturnType<typeof item>[]>;
-  texts?: Record<string, string>;
-  refreshOk?: boolean;
-  sendFailures?: number;
-  verify?: ReturnType<typeof fakeSession>;
-  holdList?: string;
-} = {}) {
-  const calls: Call[] = [];
-  let sendFailures = options.sendFailures ?? 0;
-  let releaseHeld: (() => void) | null = null;
-  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input instanceof Request ? input.url : input));
-    const headers = new Headers(init?.headers);
-    const token = headers.get('authorization')?.replace(/^Bearer /, '') ?? null;
-    const body = init?.body ? JSON.parse(String(init.body)) : null;
-    calls.push({ path: url.pathname + url.search, token, body });
-    const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
-
-    if (url.pathname === '/auth/v1/token') {
-      return options.refreshOk ? json(200, fakeSession('user-a', 'pr12-a@example.test'))
-        : json(400, { error: 'invalid_grant', error_description: 'Refresh Token Not Found', code: 'refresh_token_not_found' });
-    }
-    if (url.pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
-    if (url.pathname === '/auth/v1/verify') return options.verify ? json(200, options.verify) : json(400, { error: 'otp_expired' });
-    if (url.pathname === '/rest/v1/rpc/list_items') {
-      if (options.holdList && token === options.holdList) await new Promise<void>(resolve => { releaseHeld = resolve; });
-      return json(200, { items: options.lists?.[token ?? ''] ?? [], next_cursor: null, revision: 1 });
-    }
-    if (url.pathname === '/rest/v1/rpc/get_item') {
-      const id = String(body?.p_id);
-      return json(200, { id, kind: 'text', title: id, body: options.texts?.[id] ?? null, source_label: null, ready_at: new Date().toISOString() });
-    }
-    if (url.pathname === '/rest/v1/rpc/send_text') {
-      if (sendFailures > 0) { sendFailures -= 1; throw new TypeError('Failed to fetch'); }
-      return json(200, { id: 'new-item', state: 'ready', revision: 2 });
-    }
-    return json(404, { message: 'not found' });
-  });
-  return { fetch: fetchImpl as unknown as typeof fetch, calls, release: () => releaseHeld?.() };
-}
 
 function openPopup(area: StorageArea, server: ReturnType<typeof fakeServer>, extra: {
   connect?: () => Promise<never>; clipboard?: Pick<Clipboard, 'writeText'>;
@@ -168,6 +100,18 @@ describe('팝업 세션', () => {
     server.release();
     expect(await screen.findByText('B 계정 메모')).toBeTruthy();
     expect(screen.queryByText('A 계정 메모')).toBeNull();
+  });
+});
+
+describe('팝업 알림', () => {
+  it('열 때 마지막 우클릭 결과와 단축키 안내를 연결 화면에도 보여 준다', async () => {
+    const client = createExtensionClient(URL_BASE, KEY, memoryArea(), { fetch: fakeServer().fetch, autoRefreshToken: false });
+    render(<Popup client={client} clipboard={{ writeText: vi.fn() }} webUrl={WEB}
+      connect={() => Promise.reject(new ConnectError('cancelled'))}
+      loadNotices={async () => ['우클릭 전송 실패: 로그인이 필요합니다.', '단축키가 지정되지 않았습니다.']} />);
+    expect(await screen.findByText('우클릭 전송 실패: 로그인이 필요합니다.')).toBeTruthy();
+    expect(screen.getByText('단축키가 지정되지 않았습니다.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '웹에서 연결' })).toBeTruthy();
   });
 });
 

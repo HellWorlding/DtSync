@@ -29,7 +29,7 @@ jobs:
           VITE_SUPABASE_URL: https://ci.supabase.example.test
           VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
           VITE_DTSYNC_WEB_URL: https://ci-web.example.test
-      - run: node -e "const m=require('./apps/extension/.output/chrome-mv3/manifest.json'); const p=JSON.stringify(m.permissions); if (p!=='[\"identity\",\"storage\"]' || m.host_permissions || m.content_scripts) { console.error(m); process.exit(1); }"
+      - run: node apps/extension/scripts/check-manifest.mjs
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
       # 인증과 API는 모의 응답이다. 실제 Supabase·실기기 검증을 대신하지 않는다.
