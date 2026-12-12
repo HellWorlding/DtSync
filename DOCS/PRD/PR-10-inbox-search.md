@@ -2,7 +2,7 @@
 
 | 상위 작업 | 선행 PR | 예상 변경량 | 상태 |
 |---|---|---:|---|
-| T4 | [PR-05](PR-05-file-contract.md), [PR-09](PR-09-live-inbox.md) | 약 340줄 | 계획 |
+| T4 | [PR-05](PR-05-file-contract.md), [PR-09](PR-09-live-inbox.md) | 약 340줄 | 초안 PR 열림 · 구현 예정 |
 
 ## 사용자에게 생기는 변화
 
