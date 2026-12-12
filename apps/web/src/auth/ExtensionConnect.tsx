@@ -24,9 +24,21 @@ export function parseConnectRequest(search: string): ConnectRequest | null {
   return { redirectUri, extensionId, challenge, state };
 }
 
+const ID_LETTERS = 'abcdefghijklmnop';
+
+/**
+ * 돌아갈 주소는 받은 문자열을 그대로 쓰지 않고, 확장 ID를 허용 글자표에서 한 글자씩 다시 만들어 조립한다.
+ * 그래서 javascript: 같은 주소나 다른 호스트로는 이동할 수 없다.
+ */
+export function extensionRedirect(extensionId: string): string {
+  const id = Array.from(extensionId, letter => ID_LETTERS.charAt(ID_LETTERS.indexOf(letter))).join('');
+  if (id.length !== 32) throw new Error('INVALID_REDIRECT');
+  return `https://${id}.chromiumapp.org/`;
+}
+
 function back(request: ConnectRequest, values: Record<string, string>) {
   const params = new URLSearchParams({ ...values, state: request.state });
-  return `${request.redirectUri}?${params}`;
+  return `${extensionRedirect(request.extensionId)}?${params}`;
 }
 
 /** 웹에 로그인한 사용자가 확장 연결을 직접 확인한다. 확인하면 2분짜리 일회성 코드를 확장에 넘긴다. */
@@ -54,7 +66,7 @@ export function ExtensionConnect({ client, email, search, navigate }: {
     setError('');
     try {
       const { data, error: rpcError } = await client.rpc('create_extension_link', {
-        p_challenge: request.challenge, p_redirect_uri: request.redirectUri,
+        p_challenge: request.challenge, p_redirect_uri: extensionRedirect(request.extensionId),
       });
       if (rpcError || typeof data !== 'string') throw rpcError ?? new Error('NO_CODE');
       navigate(back(request, { code: data }));

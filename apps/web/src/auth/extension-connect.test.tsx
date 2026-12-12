@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ExtensionConnect, parseConnectRequest } from './ExtensionConnect';
+import { ExtensionConnect, extensionRedirect, parseConnectRequest } from './ExtensionConnect';
 
 const EXT = 'abcdefghijklmnopabcdefghijklmnop';
 const REDIRECT = `https://${EXT}.chromiumapp.org/`;
@@ -18,6 +18,12 @@ describe('확장 연결 확인', () => {
       expect(parseConnectRequest(`?${new URLSearchParams({ redirect_uri: uri, challenge: CHALLENGE, state: STATE })}`)).toBeNull();
     }
     expect(parseConnectRequest(`?${new URLSearchParams({ redirect_uri: REDIRECT, challenge: 'x', state: STATE })}`)).toBeNull();
+  });
+
+  it('돌아갈 주소는 확장 ID 글자만으로 다시 만든다', () => {
+    expect(extensionRedirect(EXT)).toBe(REDIRECT);
+    expect(() => extensionRedirect('javascript:alert(1)//abcdefghijklmno')).toThrow();
+    expect(() => extensionRedirect('abcdefghijklmnopabcdefghijklmnoz')).toThrow();
   });
 
   it('누르기 전에는 코드를 만들지 않고, 연결을 누르면 코드와 state를 확장으로 돌려준다', async () => {
