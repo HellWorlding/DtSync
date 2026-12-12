@@ -1,6 +1,8 @@
--- Run against an isolated Supabase database after all PR-02/03 migrations.
+-- pgTAP 테스트: `supabase test db` 로 실행한다. 실패한 검사는 예외로 중단되어 계획한 개수를 채우지 못한다.
 -- Test transaction rolls back all generated users and content.
 begin;
+create extension if not exists pgtap with schema extensions;
+select plan(1);
 insert into auth.users (id, email) values
   ('10000000-0000-4000-8000-000000000001', 'pr03-a@example.test'),
   ('10000000-0000-4000-8000-000000000002', 'pr03-b@example.test');
@@ -106,4 +108,6 @@ begin
 end;
 $$;
 reset role;
+select pass('페이지 이동·검색·상세·계정 격리·삭제 멱등');
+select * from finish();
 rollback;
