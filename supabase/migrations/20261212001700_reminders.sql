@@ -71,9 +71,20 @@ create table public.reminder_occurrences (
 create unique index reminder_occurrences_open_idx on public.reminder_occurrences (reminder_id) where status = 'pending';
 create index reminder_occurrences_target_idx on public.reminder_occurrences (target_id, fire_at) where status = 'pending';
 
+-- 지운 알람의 request_id. 만들기 응답을 못 받고 늦게 다시 보낸 요청이 지운 알람을 되살리지 않게 남긴다.
+create table public.reminder_deleted_requests (
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  request_id uuid not null,
+  deleted_at timestamptz not null default now(),
+  primary key (owner_id, request_id)
+);
+
 alter table public.reminder_targets enable row level security;
 alter table public.reminders enable row level security;
 alter table public.reminder_occurrences enable row level security;
+alter table public.reminder_deleted_requests enable row level security;
+-- 함수 안에서만 쓴다. 정책이 없어도 표를 직접 읽거나 지우지 못하게 권한도 거둔다.
+revoke all on public.reminder_deleted_requests from public, anon, authenticated;
 revoke all on public.reminder_targets, public.reminders, public.reminder_occurrences from public, anon, authenticated;
 
 -- ── 시간 계산 ───────────────────────────────────────────────────────────────
@@ -404,6 +415,9 @@ begin
   if found then
     return private.reminder_json(existing);
   end if;
+  if exists (select 1 from public.reminder_deleted_requests where owner_id = actor and request_id = p_request_id) then
+    raise exception using errcode = '55000', message = 'REMINDER_DELETED';
+  end if;
 
   if char_length(v_title) not between 1 and 80 or v_title ~ '[[:cntrl:]]' then
     raise exception using errcode = '22023', message = 'INVALID_TITLE';
@@ -479,14 +493,20 @@ set search_path = ''
 as $$
 declare
   actor uuid := auth.uid();
+  v_request_id uuid;
 begin
   if actor is null then
     raise exception using errcode = '28000', message = 'UNAUTHENTICATED';
   end if;
-  delete from public.reminders where id = p_reminder_id and owner_id = actor;
+  -- 만들기와 같은 잠금으로 차례를 세워, 지우는 사이에 같은 request_id 만들기가 끼어들지 않게 한다.
+  perform pg_advisory_xact_lock(hashtextextended('reminders:' || actor::text, 0));
+  delete from public.reminders where id = p_reminder_id and owner_id = actor
+  returning request_id into v_request_id;
   if not found then
     raise exception using errcode = 'P0002', message = 'NOT_FOUND';
   end if;
+  insert into public.reminder_deleted_requests (owner_id, request_id) values (actor, v_request_id)
+  on conflict do nothing;
 end;
 $$;
 
