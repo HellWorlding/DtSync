@@ -36,7 +36,7 @@ function fakeApi(initialTargets: ReminderTarget[], overrides: Partial<RemindersA
       targets = targets.map(item => item.id === id ? { ...item, name } : item);
       return targets.find(item => item.id === id)!;
     }),
-    revokeTarget: vi.fn(async () => undefined),
+    revokeTarget: vi.fn(async (id: string) => { targets = targets.filter(item => item.id !== id); }),
     list: vi.fn(async () => reminders),
     create: vi.fn(async (_requestId: string, input: ReminderInput) => {
       const created = build(`rem-${++seq}`, input, new Date(NOW.getTime() + seq).toISOString());
@@ -170,6 +170,56 @@ describe('알람 편집', () => {
     const ids = create.mock.calls.map(call => call[0]);
     expect(ids[0]).toBe(ids[1]);
     expect(ids[2]).not.toBe(ids[1]);
+  });
+
+  it('응답을 못 받은 일회 알람은 그사이 시각이 지나도 같은 입력이면 같은 요청 ID로 다시 보내고, 바꾼 입력은 막는다', async () => {
+    const base = fakeApi(two);
+    const create = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockImplementation(base.api.create);
+    // 실제 서버처럼 다시 읽을 때마다 새 배열을 돌려준다.
+    const { api } = fakeApi(two, { create, listTargets: vi.fn(async () => [...two]) });
+    let current = NOW;
+    render(<Reminders api={api} now={() => current} />);
+    await screen.findByRole('form', { name: '새 알람' });
+    fireEvent.change(screen.getByLabelText('제목'), { target: { value: '회의' } });
+    fireEvent.click(screen.getByLabelText('한 번'));
+    fireEvent.change(screen.getByLabelText('시간대'), { target: { value: 'Asia/Seoul' } });
+    fireEvent.change(screen.getByLabelText('날짜'), { target: { value: '2026-12-11' } });
+    fireEvent.change(screen.getByLabelText('시각'), { target: { value: '15:30' } });
+    fireEvent.click(screen.getByRole('button', { name: '알람 만들기' }));
+    expect(await screen.findByText(/연결을 확인하고/)).toBeTruthy();
+    // 15:40 서울. 창으로 돌아와 다시 읽으면 폼이 새 시각으로 다시 그려진다.
+    current = new Date('2026-12-11T06:40:00Z');
+    fireEvent.focus(window);
+    await waitFor(() => expect(api.listTargets).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText('날짜·요일과 시각을 고르면 다음 알람 시각을 보여 줍니다.')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('제목'), { target: { value: '회의 준비' } });
+    fireEvent.click(screen.getByRole('button', { name: '알람 만들기' }));
+    expect(await screen.findByText('지난 시각입니다. 앞으로의 날짜와 시각을 골라 주세요.')).toBeTruthy();
+    expect(create).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText('제목'), { target: { value: '회의' } });
+    fireEvent.click(screen.getByRole('button', { name: '알람 만들기' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create.mock.calls[1][0]).toBe(create.mock.calls[0][0]);
+  });
+
+  it('쓰지 않는 Chrome 설치는 한 번 더 확인한 뒤 해지하고, 목록을 다시 읽어 빼며 그 설치의 알람은 해지된 Chrome으로 보인다', async () => {
+    const { api } = fakeApi(two);
+    await api.create('seed', { targetId: 't2', title: '물 마시기', rule: { kind: 'weekly', weekdays: [1], time: '10:00', timeZone: 'Asia/Seoul' }, delivery: 'notification' });
+    render(<Reminders api={api} now={() => NOW} />);
+    await screen.findByRole('form', { name: '새 알람' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Chrome 해지' })[1]);
+    const confirm = screen.getByRole('group', { name: 'Chrome 해지 확인' });
+    expect(within(confirm).getByText(/켜진 알람 1개는 울리지 않으니 다른 Chrome으로 옮겨 주세요/)).toBeTruthy();
+    fireEvent.click(within(confirm).getByRole('button', { name: '취소' }));
+    expect(api.revokeTarget).not.toHaveBeenCalled();
+    expect(screen.queryByRole('group', { name: 'Chrome 해지 확인' })).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Chrome 해지' })[1]);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Chrome 해지 확인' })).getByRole('button', { name: '해지' }));
+    await waitFor(() => expect(api.revokeTarget).toHaveBeenCalledWith('t2'));
+    expect(await screen.findByText('‘Chrome’ 설치를 해지했습니다.')).toBeTruthy();
+    await waitFor(() => expect(api.listTargets).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByRole('button', { name: 'Chrome 해지' })).toHaveLength(1);
+    expect(screen.getByText(/해지된 Chrome/)).toBeTruthy();
   });
 
   it('늦게 도착한 만들기가 이미 지운 알람이면 알리고, 다시 누르면 새 요청 ID로 만든다', async () => {

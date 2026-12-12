@@ -21,3 +21,5 @@
 .reminder-detail { margin: 4px 0; }
 .reminder-empty { padding: 12px 14px; border: 1px dashed #c7d2c9; border-radius: 9px; }
 .reminder-empty ol { padding-left: 20px; font-size: 14px; }
+.target-revoke { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.target-revoke p { margin: 0; flex-basis: 100%; }

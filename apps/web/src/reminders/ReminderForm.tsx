@@ -66,8 +66,11 @@ export function ReminderForm({ api, targets, editing, now, onSaved, onCancel }: 
     // 이미 울린 일회 알람도 이름이나 방식을 바꿀 수 있다. 설치·규칙·시각·시간대를 바꾸면 앞으로의 시각이어야 한다.
     const scheduleKept = editing !== null && editing.active && editing.target_id === target.id
       && JSON.stringify(ruleOf(editing)) === JSON.stringify(rule);
-    if (!preview && !scheduleKept) { setError('지난 시각입니다. 앞으로의 날짜와 시각을 골라 주세요.'); return; }
     const input: ReminderInput = { targetId: target.id, title: text, rule, delivery };
+    // 응답을 못 받은 만들기를 같은 입력으로 다시 보내는 경우는 그사이 시각이 지나도 보낸다.
+    // 서버는 지난 시각을 거절하기 전에 같은 요청 ID를 먼저 찾아 처음 결과를 돌려준다.
+    const retrying = editing === null && pending?.key === JSON.stringify(input);
+    if (!preview && !scheduleKept && !retrying) { setError('지난 시각입니다. 앞으로의 날짜와 시각을 골라 주세요.'); return; }
     setBusy(true);
     try {
       let saved: Reminder;
