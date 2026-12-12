@@ -24,6 +24,10 @@ send_text의 비인증 오류 코드를 `AUTH_REQUIRED`에서 다른 RPC와 같�
 
 `packages/shared/src/inbox/files.ts`(예약·확정·인증 다운로드), `apps/web/src/files/upload.ts`(6 MiB까지 HTTP, 넘으면 TUS, 업로드를 시작한 재시도는 finish_file로 먼저 확인, 409는 이미 올라간 것으로 보고 확정, 계정별 전송 묶음을 닫으면 진행 중 요청과 콜백 폐기), `resumable.ts`(tus-js-client 4.3.1, 지문을 객체 키로 고정, 요청마다 새 토큰). 단위 테스트 `upload.test.ts` 9건. `storage.integration.test.ts`는 CI `storage-integration` 작업에서 `supabase start`로 띄운 로컬 Supabase의 실제 Storage API에 가상 사용자 A/B로 요청한다(작은 파일 HTTP, 20 MiB TUS 중단·재개, SHA-256 비교, 다른 계정·잘못된 경로·덮어쓰기·upsert·크기 불일치·상한 초과·삭제 후 읽기 거절). 화면 연결은 PR-07이다.
 
+**2026-12-12 · PR-07 (GitHub PR #7, 브랜치 `pr/07-file-ui`, PR-06 위에 쌓음)**
+
+인박스 화면에 파일 보내기와 내려받기를 붙였다. `apps/web/src/files/useFileInput.ts`(파일 하나만, 20 MiB 사전 검사, 붙여넣은 `image.png`는 시각 이름으로 바꿈, 이미지 미리보기), `FileComposer.tsx`(끌어 놓기·선택·진행률·다시 전송·취소), `useFileTransfer.ts`(전송 묶음을 화면 수명에 묶어 로그아웃·계정 전환 때 폐기, 내려받기는 get_item → 인증 다운로드 → 원래 이름으로 저장), `inbox/FileActions.tsx`, `InboxList.tsx`(파일 행 크기 표시). 붙여넣기는 파일이 있을 때만 가로채고 텍스트는 기존 입력으로 간다. 저장됨 알림은 finish_file의 ready 뒤에만 뜬다. `file-flow.test.tsx` 5건. 맥·Windows 양방향으로 스크린샷 붙여넣기와 한글·공백 이름 ZIP을 보내 받은 이름과 해시를 확인하는 일은 남아 있다.
+
 `apps/web/src/inbox/Inbox.tsx`를 `useInbox.ts`(초안·요청 키·전송 중·재시도·새로고침·복사·삭제), `TextComposer.tsx`, `InboxList.tsx`, `TextActions.tsx`로 나눴다. 동작은 바꾸지 않았다. `text-flow.test.tsx`(vitest + jsdom + Testing Library 5건)가 실패 후 초안 유지와 같은 요청 키 재시도, 수정 후 새 요청, 전송 중 중복 제출 1회, 클립보드 거절 시 선택용 원문, 계정 변경 시 초안 삭제를 확인한다. 요청 키 재사용이나 중복 제출 방지를 일부러 지우면 해당 테스트가 실패하는 것도 확인했다. 맥 → Windows → 맥 실기기 왕복과 소요 시간 기록은 남아 있다.
 
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.
