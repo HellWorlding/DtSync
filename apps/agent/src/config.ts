@@ -1,7 +1,7 @@
 // 실행기 설정 파일. 기기 ID·프로젝트 경로는 여기에, 기기 비밀은 SecretStore에 둔다.
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile, chmod, link, stat, unlink } from 'node:fs/promises';
-import { homedir, platform } from 'node:os';
+import { homedir, platform, uptime } from 'node:os';
 import { join } from 'node:path';
 
 export interface LocalProject { alias: string; path: string }
@@ -99,9 +99,22 @@ async function readLock(path: string): Promise<{ token: string; mtimeMs: number 
   }
 }
 
-function lockIsStale(lock: { token: string; mtimeMs: number }, staleMs: number): boolean {
-  const pid = Number(lock.token.split(/\s+/)[0]);
-  return Date.now() - lock.mtimeMs > staleMs || !processAlive(pid);
+/** 이번 부팅 시각(ms). 잠금 표식에 넣어, 재부팅 전에 남은 잠금을 같은 번호의 다른 프로세스로 착각하지 않게 한다. */
+function bootTime(): number {
+  return Math.round(Date.now() - uptime() * 1000);
+}
+
+/**
+ * 주인이 사라진 잠금인지. 살아 있는 주인의 잠금은 아무리 오래 잡고 있어도 넘기지 않는다
+ * (서버 응답이나 키체인 확인을 오래 기다리는 중일 수 있다). 재부팅 전에 만든 잠금은 주인이 없는 것으로 본다.
+ * maxAgeMs는 아주 짧게만 잡는 보조 잠금에서만 쓴다.
+ */
+function lockIsStale(lock: { token: string; mtimeMs: number }, maxAgeMs = Number.POSITIVE_INFINITY): boolean {
+  const [pidText, , bootText] = lock.token.split(/\s+/);
+  if (Date.now() - lock.mtimeMs > maxAgeMs) return true;
+  const boot = Number(bootText);
+  if (bootText && Number.isFinite(boot) && Math.abs(boot - bootTime()) > 60_000) return true;
+  return !processAlive(Number(pidText));
 }
 
 /**
@@ -142,38 +155,44 @@ async function withGuard<T>(path: string, token: string, fn: () => Promise<T>, d
 /**
  * 설정을 읽고, 서버에 등록하고, 다시 쓰는 과정 전체를 다른 dtsync-agent 프로세스와 겹치지 않게 한다.
  * 잠금 파일은 내용(프로세스 번호와 일회용 표식)을 채운 뒤 link로 한 번에 만든다.
- * 만든 프로세스가 사라졌거나 너무 오래된 잠금은 보조 잠금 안에서 다시 확인한 뒤에만 지운다.
+ * 만든 프로세스가 사라진 잠금만 보조 잠금 안에서 다시 확인한 뒤에 지운다. 살아 있는 명령의 잠금은 오래돼도 기다린다.
  */
 export async function withConfigLock<T>(
   home: string,
   fn: () => Promise<T>,
-  options: { waitMs?: number; staleMs?: number; pollMs?: number } = {},
+  options: { waitMs?: number; pollMs?: number } = {},
 ): Promise<T> {
   return withFileLock(home, LOCK, fn, options, () => new ConfigBusyError());
 }
 
-/** withConfigLock과 같은 방식의 잠금. 오래 잡는 잠금은 staleMs를 Infinity로 둔다(프로세스가 살아 있으면 넘기지 않음). */
+/** withConfigLock과 같은 방식의 잠금. 주인 프로세스가 살아 있는 동안은 넘기지 않는다. */
 export async function withFileLock<T>(
   home: string,
   name: string,
   fn: () => Promise<T>,
-  options: { waitMs?: number; staleMs?: number; pollMs?: number },
+  options: { waitMs?: number; pollMs?: number },
   busy: () => Error,
 ): Promise<T> {
   await mkdir(home, { recursive: true, mode: 0o700 });
   const path = join(home, name);
-  const staleMs = options.staleMs ?? 120_000;
-  const token = `${process.pid} ${randomUUID()}`;
+  const token = `${process.pid} ${randomUUID()} ${bootTime()}`;
   const deadline = Date.now() + (options.waitMs ?? 15_000);
+  // 주인 없는 잠금을 치운 직후에는 기다릴 시간이 다 됐어도(waitMs 0 포함) 다시 잡아 본다. 무한히 돌지 않게 횟수는 제한한다.
+  let retriesAfterReclaim = 3;
   for (;;) {
     if (await createLockFile(path, token)) break;
     const held = await readLock(path);
-    if (held && lockIsStale(held, staleMs)) {
+    if (held && lockIsStale(held)) {
+      let removed = false;
       await withGuard(path, token, async () => {
         const again = await readLock(path);
-        if (again && again.token === held.token && lockIsStale(again, staleMs)) await unlink(path).catch(() => undefined);
-      }, deadline);
+        if (again && again.token === held.token && lockIsStale(again)) {
+          await unlink(path).catch(() => undefined);
+          removed = true;
+        }
+      }, Math.max(deadline, Date.now() + 1_000));
       if (Date.now() < deadline) continue;
+      if (removed && retriesAfterReclaim > 0) { retriesAfterReclaim -= 1; continue; }
     }
     if (Date.now() >= deadline) throw busy();
     await sleep(options.pollMs ?? 100);
