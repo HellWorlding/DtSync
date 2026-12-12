@@ -112,6 +112,10 @@ Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 �
 
 맥 실행기가 예약 작업 한 건을 실행한다. `apps/agent/src/{runner,lease}.ts`, `providers/claude.ts`, 명령 `dtsync-agent run`. Claude Code CLI를 읽기 전용 도구만으로 부르고 프롬프트는 표준입력으로 넘긴다. 임대 갱신·취소·절전·재부팅·보고 실패를 가짜 CLI와 가상 시계로 검증했다. 실제 맥에서 공식 CLI로 샘플 한 건 실행은 HK가 한다. 다음은 PR-19 작업 목록 화면이다.
 
+**2026-12-12 · PR-19 (GitHub PR #19, 브랜치 `pr/19-queue-ui`, PR-18 위에 쌓음)**
+
+웹에서 맥 작업을 예약·확인·취소·재개한다. `apps/web/src/automation/{Jobs,JobForm,JobList}.tsx`, `packages/shared/src/automation/jobs.ts`, 실행 기록 RPC 마이그레이션 `20261212001600_agent_job_history.sql`. 실제 웹→맥→완료 한 건의 이력은 HK가 확인한다. 다음은 PR-20 리마인더 모델이다.
+
 ## 재개 지점
 
 다음 구현 세션은 [PR-01 웹 세션](PRD/PR-01-web-session.md)의 기존 파일을 확인하고 비밀번호 인증을 완성한다. 첫 시연은 PR-04의 양방향 텍스트 왕복이고 개인 웹 MVP 검수는 PR-11이다. 첫 검수 데이터는 한글·들여쓰기·빈 줄을 포함한 가상 코드다. 같은 계정으로 로그인한 맥과 Windows에서 양방향 원문 복사가 성공하면 결과와 소요 시간을 기록한다. [PR별 기획서](PRD/README.md)

@@ -40,6 +40,7 @@ DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언
 | `list_agent_devices` · `revoke_agent_device` | → 기기 목록 / 해지한 기기 | 본인 기기만. 해지는 여러 번 해도 같고, 다른 계정 기기는 NOT_FOUND |
 | `schedule_agent_job` | request_id, device_id, project_id, provider(claude), prompt, not_before?, session_id? → 작업 | 본인·미해지 기기와 그 기기의 프로젝트만(DEVICE_NOT_FOUND, PROJECT_NOT_FOUND). 같은 request_id는 같은 작업. 진행 중 작업 계정당 100(TOO_MANY_JOBS) |
 | `cancel_agent_job` · `resume_agent_job` · `list_agent_jobs` | job_id / job_id, not_before? / limit → 작업 | 시작 전 취소는 바로 canceled, 실행 중은 취소 요청만. 재개는 waiting_limit·needs_review·failed에서만(NOT_RESUMABLE) |
+| `list_agent_job_attempts` | job_id → 시도 목록(attempt_no, status, device_name, leased_at, started_at, finished_at, error_code) | 본인 작업만(NOT_FOUND). 최근 시도부터. 프롬프트·결과 원문은 담지 않음. authenticated만 |
 | `agent_claim_job` (anon) | device_id, secret, lease_seconds → job_id, attempt_id, project_id, provider, prompt, session_id, lease_expires_at 또는 null | 시각이 된 자기 기기 작업 하나. 이미 붙든 작업이 있으면 null. 만료 임대를 먼저 정리 |
 | `agent_start_job` · `agent_renew_job` (anon) | device_id, secret, attempt_id, lease_seconds → lease_expires_at(, cancel_requested) | 지금 시도만. 시작 전 취소는 CANCELED, 오래된 시도는 STALE_ATTEMPT, 만료된 임대 갱신은 LEASE_EXPIRED. CLI는 시작 성공 뒤에만 부른다 |
 | `agent_finish_job` (anon) | device_id, secret, attempt_id, outcome(succeeded·failed·limited·canceled), summary?, error_code?, retry_at? → 작업 | 같은 결과 재전송은 변화 없음, 다른 결과는 ALREADY_FINISHED. limited는 retry_at이 있으면 그 뒤 한 번 더, 없으면 재개 대기. 시작 전에는 failed·canceled만 |

@@ -7,7 +7,9 @@ import { DeviceName } from './auth/DeviceName';
 import { Inbox } from './inbox/Inbox';
 import { supabaseLiveSource } from './inbox/live';
 import { Devices } from './automation/Devices';
+import { Jobs } from './automation/Jobs';
 import { createDevicesApi } from '../../../packages/shared/src/automation/devices';
+import { createJobsApi } from '../../../packages/shared/src/automation/jobs';
 
 function Account({ client, session }: { client: SupabaseClient; session: Session }) {
   const [sourceLabel, setSourceLabel] = useState(() => getDeviceName(session.user.id));
@@ -15,6 +17,7 @@ function Account({ client, session }: { client: SupabaseClient; session: Session
   const live = useMemo(() => supabaseLiveSource(client, session.user.id), [client, session.user.id]);
   // 예약 실행은 아직 만드는 중이라 플래그를 켠 배포에서만 보인다.
   const devices = useMemo(() => import.meta.env.VITE_AUTOMATION_ENABLED === 'true' ? createDevicesApi(client) : null, [client]);
+  const jobs = useMemo(() => devices ? createJobsApi(client) : null, [client, devices]);
 
   async function signOut() {
     setError('');
@@ -33,7 +36,8 @@ function Account({ client, session }: { client: SupabaseClient; session: Session
     {error && <p role="alert" className="error">{error}</p>}
     <button className="secondary" type="button" onClick={signOut}>로그아웃</button>
   </section><Inbox client={client} sourceLabel={sourceLabel || null} live={live} />
-    {devices && <Devices api={devices} />}</>;
+    {devices && <Devices api={devices} />}
+    {devices && jobs && <Jobs api={jobs} devicesApi={devices} />}</>;
 }
 
 export default function App() {
