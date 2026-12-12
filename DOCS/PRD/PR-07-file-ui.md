@@ -2,7 +2,7 @@
 
 | 상위 작업 | 선행 PR | 예상 변경량 | 상태 |
 |---|---|---:|---|
-| T3 | [PR-04](PR-04-text-roundtrip.md), [PR-06](PR-06-file-transport.md) | 약 385줄 | 계획 |
+| T3 | [PR-04](PR-04-text-roundtrip.md), [PR-06](PR-06-file-transport.md) | 약 385줄 | 코드·테스트 완료 · 맥·Windows 실기기 확인 대기 |
 
 ## 사용자에게 생기는 변화
 
