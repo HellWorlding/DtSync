@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +27,12 @@ function run(mode: string, extra: { timeoutMs?: number; signal?: AbortSignal; en
       killGraceMs: 200,
     }),
   };
+}
+
+/** 살아 있는지. 컨테이너의 PID 1이 거두지 않은 좀비는 끝난 것으로 본다. */
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); } catch { return false; }
+  try { return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return true; }
 }
 
 describe('Claude CLI 실행', () => {
@@ -60,6 +67,28 @@ describe('Claude CLI 실행', () => {
     expect(await result).toMatchObject({ kind: 'timeout', errorCode: 'TIMEOUT' });
     const { pid } = JSON.parse(await readFile(record, 'utf8'));
     expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it('CLI 부모가 먼저 끝나도 SIGTERM을 무시한 자손까지 유예 뒤 끈다', async () => {
+    const { record, result } = run('orphan', { timeoutMs: 400 });
+    let childPid = 0;
+    try {
+      expect(await result).toMatchObject({ kind: 'timeout', errorCode: 'TIMEOUT' });
+      childPid = Number(await readFile(`${record}.child`, 'utf8'));
+      expect(childPid).toBeGreaterThan(0);
+      await new Promise(resolve => setTimeout(resolve, 600));
+      expect(alive(childPid)).toBe(false);
+    } finally {
+      try { if (childPid) process.kill(childPid, 'SIGKILL'); } catch { /* 이미 끝남 */ }
+    }
+  });
+
+  it('요약을 자를 때 이모지를 반으로 가르지 않는다', async () => {
+    const result = await run('emoji').result;
+    expect(result.kind).toBe('ok');
+    expect(result.summary).toBe(`${'a'.repeat(1998)}😀…`);
+    expect(result.summary).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+    expect(Array.from(result.summary!)).toHaveLength(2000);
   });
 
   it('중단 신호를 받으면 프로세스를 끄고 aborted로 돌려준다', async () => {

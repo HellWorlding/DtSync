@@ -132,6 +132,40 @@ describe('예약 작업', () => {
     expect(vi.mocked(api.schedule).mock.calls[0][0].notBefore).toBe('2099-01-02T00:30:00.000Z');
   });
 
+  it('응답을 잃은 예약은 지정 시각이 지난 뒤에도 같은 요청 ID로 다시 보낼 수 있다', async () => {
+    const schedule = vi.fn<JobsApi['schedule']>()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(async input => job({ prompt: input.prompt, not_before: input.notBefore }));
+    const { api, devicesApi } = fakeApis([], [device()], { schedule });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2099-01-02T00:29:00Z'));
+    try {
+      render(<Jobs api={api} devicesApi={devicesApi} />);
+      await screen.findByText('예약한 작업이 없습니다.');
+      fireEvent.change(screen.getByLabelText('프롬프트'), { target: { value: '곧 실행' } });
+      fireEvent.click(screen.getByLabelText(/시각 지정/));
+      fireEvent.change(screen.getByLabelText('실행 시각'), { target: { value: '2099-01-02T09:30' } });
+      fireEvent.click(screen.getByRole('button', { name: '예약' }));
+      await waitFor(() => expect(schedule).toHaveBeenCalledTimes(1));
+      expect(await screen.findByRole('alert')).toBeTruthy();
+
+      now.mockReturnValue(Date.parse('2099-01-02T00:31:00Z'));
+      fireEvent.click(screen.getByRole('button', { name: '예약' }));
+      await screen.findByText('예약했습니다.');
+      expect(schedule).toHaveBeenCalledTimes(2);
+      expect(schedule.mock.calls[1]![0].requestId).toBe(schedule.mock.calls[0]![0].requestId);
+
+      // 입력이 바뀐 새 요청이면 지난 시각을 받지 않는다.
+      fireEvent.change(screen.getByLabelText('프롬프트'), { target: { value: '다른 요청' } });
+      fireEvent.click(screen.getByLabelText(/시각 지정/));
+      fireEvent.change(screen.getByLabelText('실행 시각'), { target: { value: '2099-01-02T09:30' } });
+      fireEvent.click(screen.getByRole('button', { name: '예약' }));
+      expect(await screen.findByText(/지난 시각입니다/)).toBeTruthy();
+      expect(schedule).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('맥 연결 대기·해제 시각 불명·결과를 상태별로 보인다', async () => {
     const { api, devicesApi } = fakeApis([
       job({ status: 'queued', not_before: '2026-01-01T00:00:00Z' }),
