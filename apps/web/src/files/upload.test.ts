@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { UploadOptions } from 'tus-js-client';
 import { MAX_FILE_BYTES, TUS_THRESHOLD_BYTES, type FileRequest } from '../../../../packages/shared/src/inbox/files';
 import type { FinishedFile } from '../../../../packages/shared/src/inbox/types';
-import { createPendingFile, createTransferSession, sendFile, type FileTransport } from './upload';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createPendingFile, createSupabaseTransport, createTransferSession, sendFile, type FileTransport } from './upload';
 import { uploadResumable, type UploadFactory } from './resumable';
 
 const OWNER = '60000000-0000-4000-8000-00000000000a';
@@ -157,6 +158,48 @@ describe('sendFile', () => {
     expect(onProgress).not.toHaveBeenCalled();
     expect(server.calls.finish).toBe(0);
     await expect(session.run(async () => 'late')).rejects.toThrow('ABORTED');
+  });
+});
+
+describe('기기 이름과 작은 파일 업로드', () => {
+  it('재시도 사이에 기기 이름이 바뀌어도 첫 시도의 이름으로 예약한다', async () => {
+    const server = fakeServer();
+    const labels: Array<string | null> = [];
+    const begin = server.transport.begin;
+    server.transport.begin = async (request) => { labels.push(request.sourceLabel); return begin(request); };
+    server.faults.loseUploadResponse = 1;
+    const pending = createPendingFile(fakeFile(10));
+    await expect(sendFile(server.transport, pending, { sourceLabel: '맥북', signal: new AbortController().signal })).rejects.toThrow();
+    await sendFile(server.transport, pending, { sourceLabel: '사무실 PC', signal: new AbortController().signal });
+    expect(labels).toEqual(['맥북', '맥북']);
+  });
+
+  function transportWith(fetchImpl: typeof fetch) {
+    const client = { auth: { getSession: async () => ({ data: { session: { access_token: 'fake-user-token' } } }) } };
+    return createSupabaseTransport(client as unknown as SupabaseClient, {
+      url: 'http://127.0.0.1:56321/', apiKey: 'fake-publishable', fetch: fetchImpl,
+    });
+  }
+
+  it('작은 파일은 덮어쓰기 없이 예약 경로로 보내고 중단 신호를 요청에 넘긴다', async () => {
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const transport = transportWith(async (url, init) => {
+      seen.push({ url: String(url), init: init! });
+      return new Response('{}', { status: 200 });
+    });
+    const controller = new AbortController();
+    await transport.uploadSmall(`${OWNER}/x`, new Blob(['a']), 'text/plain', { signal: controller.signal, onProgress: () => {} });
+    expect(seen[0].url).toBe(`http://127.0.0.1:56321/storage/v1/object/inbox-files/${OWNER}/x`);
+    expect(seen[0].init.signal).toBe(controller.signal);
+    expect(seen[0].init.headers).toMatchObject({
+      apikey: 'fake-publishable', authorization: 'Bearer fake-user-token', 'x-upsert': 'false', 'content-type': 'text/plain',
+    });
+  });
+
+  it('Storage 오류는 상태 코드를 남겨 409를 구분한다', async () => {
+    const transport = transportWith(async () => new Response(JSON.stringify({ statusCode: '409', message: 'The resource already exists' }), { status: 400 }));
+    await expect(transport.uploadSmall(`${OWNER}/x`, new Blob(['a']), null, { signal: new AbortController().signal, onProgress: () => {} }))
+      .rejects.toMatchObject({ statusCode: 409, message: 'The resource already exists' });
   });
 });
 

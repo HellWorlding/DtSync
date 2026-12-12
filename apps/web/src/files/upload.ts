@@ -27,6 +27,11 @@ export interface PendingFile {
   file: File;
   /** 바이트를 보내기 시작했는지. 그 뒤 재시도는 finish_file로 먼저 확인한다. */
   uploadStarted: boolean;
+  /**
+   * 첫 시도 때의 기기 이름. begin_file은 이 값까지 해시하므로 재시도 사이에
+   * 기기 이름을 바꿔도 같은 값으로 보내야 REQUEST_CONFLICT가 나지 않는다.
+   */
+  sourceLabel?: string | null;
 }
 
 export interface SendFileOptions {
@@ -75,9 +80,10 @@ export async function sendFile(transport: FileTransport, pending: PendingFile, o
     if (!signal.aborted) options.onProgress?.(sent, total);
   };
 
+  if (pending.sourceLabel === undefined) pending.sourceLabel = options.sourceLabel;
   const reservation = await guard(transport.begin({
     requestId: pending.requestId,
-    sourceLabel: options.sourceLabel,
+    sourceLabel: pending.sourceLabel,
     name: file.name,
     size: file.size,
     mediaType,
@@ -131,24 +137,45 @@ export interface SupabaseTransportOptions {
   /** Node에서는 tus가 Buffer만 받으므로 바꿔 넣는다. 브라우저는 File 그대로다. */
   resumableInput?: (file: Blob) => Promise<unknown>;
   urlStorage?: UrlStorage;
+  /** 테스트용. 기본은 전역 fetch. */
+  fetch?: typeof fetch;
 }
 
 export function createSupabaseTransport(client: SupabaseClient, options: SupabaseTransportOptions): FileTransport {
   const accessToken = async () => (await client.auth.getSession()).data.session?.access_token ?? null;
+  const base = options.url.replace(/\/$/, '');
+  const fetchImpl = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   return {
     begin: (request) => beginFile(client, request),
     finish: (id) => finishFile(client, id),
-    async uploadSmall(objectKey, file, contentType) {
-      const { error } = await client.storage.from(FILE_BUCKET).upload(objectKey, file, {
-        upsert: false,
-        contentType: contentType ?? 'application/octet-stream',
+    // supabase-js 업로드는 중단 신호를 받지 않으므로 같은 표준 업로드 주소에 직접 보낸다.
+    // 로그아웃·계정 전환으로 묶음을 닫으면 요청 자체가 끊겨 늦은 객체가 생기지 않는다.
+    async uploadSmall(objectKey, file, contentType, sink) {
+      const token = await accessToken();
+      const response = await fetchImpl(`${base}/storage/v1/object/${FILE_BUCKET}/${objectKey}`, {
+        method: 'POST',
+        headers: {
+          apikey: options.apiKey,
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          'content-type': contentType ?? 'application/octet-stream',
+          'x-upsert': 'false',
+          'cache-control': 'max-age=3600',
+        },
+        body: file,
+        signal: sink.signal,
       });
-      if (error) throw error;
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({})) as { statusCode?: string | number; message?: string };
+        throw Object.assign(new Error(detail.message ?? `upload failed: ${response.status}`), {
+          statusCode: Number(detail.statusCode ?? response.status),
+          status: response.status,
+        });
+      }
     },
     async uploadResumable(objectKey, file, contentType, sink) {
       const input = options.resumableInput ? await options.resumableInput(file) : file;
       await uploadResumable(input, {
-        endpoint: `${options.url.replace(/\/$/, '')}/storage/v1/upload/resumable`,
+        endpoint: `${base}/storage/v1/upload/resumable`,
         accessToken,
         apiKey: options.apiKey,
         urlStorage: options.urlStorage,
