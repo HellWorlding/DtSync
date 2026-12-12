@@ -2,7 +2,7 @@
 -- Test transaction rolls back all generated users and content.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(1);
+select plan(3);
 insert into auth.users (id, email) values
   ('10000000-0000-4000-8000-000000000001', 'pr03-a@example.test'),
   ('10000000-0000-4000-8000-000000000002', 'pr03-b@example.test');
@@ -109,5 +109,79 @@ end;
 $$;
 reset role;
 select pass('페이지 이동·검색·상세·계정 격리·삭제 멱등');
+set local role authenticated;
+
+do $$
+declare
+  request uuid := '20000000-0000-4000-8000-0000000000aa';
+  sent jsonb;
+  resent jsonb;
+  before_revision bigint;
+  code text;
+begin
+  sent := public.send_text(request, null, '지울 가상 메모');
+  perform public.delete_item((sent->>'id')::uuid);
+  before_revision := (public.list_items()->>'revision')::bigint;
+  resent := public.send_text(request, null, '지울 가상 메모');
+  if resent->>'state' <> 'deleted' or resent->>'id' <> sent->>'id' then
+    raise exception 'resend after delete revived the item: %', resent;
+  end if;
+  if (public.list_items()->>'revision')::bigint <> before_revision then
+    raise exception 'resend after delete changed the revision';
+  end if;
+  if exists (select 1 from jsonb_array_elements(public.list_items('지울 가상')->'items')) then
+    raise exception 'deleted item is listed after resend';
+  end if;
+
+  if jsonb_array_length(public.list_items(null, null, 100)->'items') > 100 then
+    raise exception 'limit 100 returned too many rows';
+  end if;
+  foreach code in array array['0', '101'] loop
+    begin
+      perform public.list_items(null, null, code::integer);
+      raise exception 'limit % was accepted', code;
+    exception when invalid_parameter_value then
+      if sqlerrm <> 'INVALID_LIMIT' then raise; end if;
+    end;
+  end loop;
+  begin
+    perform public.list_items(null, '{"ready_at":"어제","id":"x"}'::jsonb);
+    raise exception 'malformed cursor was accepted';
+  exception when invalid_parameter_value then
+    if sqlerrm <> 'INVALID_CURSOR' then raise; end if;
+  end;
+  begin
+    perform public.list_items(null, '[]'::jsonb);
+    raise exception 'array cursor was accepted';
+  exception when invalid_parameter_value then
+    if sqlerrm <> 'INVALID_CURSOR' then raise; end if;
+  end;
+end;
+$$;
+reset role;
+select pass('삭제한 요청 키로 다시 보내도 되살아나지 않고, 잘못된 limit·커서를 거절한다');
+
+set local role anon;
+do $$
+begin
+  begin
+    perform public.list_items();
+    raise exception 'anonymous list was allowed';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.get_item('ffffffff-ffff-4fff-8fff-ffffffffffff');
+    raise exception 'anonymous read was allowed';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.delete_item('ffffffff-ffff-4fff-8fff-ffffffffffff');
+    raise exception 'anonymous delete was allowed';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+reset role;
+select pass('비인증 목록·상세·삭제는 거절된다');
 select * from finish();
 rollback;
