@@ -2,7 +2,7 @@
 
 | 상위 작업 | 선행 PR | 예상 변경량 | 상태 |
 |---|---|---:|---|
-| T5 | [PR-07](PR-07-file-ui.md), [PR-08](PR-08-file-cleanup.md), [PR-10](PR-10-inbox-search.md) | 약 210줄 | 초안 PR 열림 · 구현 예정 |
+| T5 | [PR-07](PR-07-file-ui.md), [PR-08](PR-08-file-cleanup.md), [PR-10](PR-10-inbox-search.md) | 약 270줄 | 배포 설정·자동 두 기기 검사 완료 · 배포와 실기기 검수 대기 |
 
 ## 사용자에게 생기는 변화
 
@@ -10,11 +10,13 @@
 
 ## 변경할 코드
 
-| 예정 경로 | 담당 동작 | 예상 줄 |
+| 경로 | 담당 동작 | 줄 |
 |---|---|---:|
-| `apps/web 배포 설정`, `.env.example` | 정적 자산·HTTPS 콜백·공개 설정과 검증 명령 | 55 |
-| `tests/e2e/device-transfer.spec.ts` | 두 세션 왕복, 로그아웃·삭제 경로 | 130 |
-| `DOCS/HANDOFF.md` | 실기기·브라우저·네트워크·측정 결과 기록 | 25 |
+| `vercel.json` | main만 자동 배포(다른 브랜치·프리뷰 끔), 빌드·출력 경로, 자산 캐시, 기본 보안 헤더 | 33 |
+| `apps/web/e2e/device-transfer.spec.ts`, `apps/web/playwright.e2e.config.ts`, CI | 실제 로컬 Supabase에서 두 세션 왕복·해시·검색·삭제·격리·로그아웃 | 135 |
+| `DOCS/RELEASE-CHECK.md` | 배포 순서(공개 설정 두 개, 인증 콜백, 비밀), 실기기 기록표 | 50 |
+
+`.env.example`은 민감 파일 규칙(.env 변형 파일은 열지 않음)에 따라 건드리지 않았다. 필요한 공개 설정 이름은 `DOCS/RELEASE-CHECK.md`에 적었다.
 
 ## 구현 계약
 
