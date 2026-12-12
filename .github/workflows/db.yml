@@ -24,7 +24,7 @@ jobs:
 
   storage-integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -52,3 +52,7 @@ jobs:
           npm run test:integration -w apps/web
           # PR-08: 만료 작업과 finish_file이 같은 행을 두고 겨룰 때 먼저 잠근 쪽만 이기는지 두 연결로 확인한다.
           DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/cleanup_race.sh
+          # PR-11: 같은 계정 두 브라우저 세션과 다른 계정 하나로 실제 로컬 Supabase에서 왕복을 확인한다.
+          cd apps/web
+          npx playwright install --with-deps chromium
+          npx playwright test -c playwright.e2e.config.ts
