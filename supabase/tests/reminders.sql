@@ -1,7 +1,7 @@
 -- pgTAP 테스트: PR-20 지정 설치 알람과 발생 기록. 시계를 고정해 요일·서머타임·놓친 알람·완료/연기를 직접 넘긴다.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(7);
+select plan(8);
 
 insert into auth.users (id, email) values
   ('20000000-0000-4000-8000-000000000001', 'pr20-a@example.test'),
@@ -285,6 +285,41 @@ end;
 $$;
 reset role;
 select pass('일회 알람은 완료하면 끝나고, 해지한 설치는 발생 건을 더 받지 못한다');
+
+-- 8. 지운 알람의 request_id로 늦게 다시 만들기를 보내도 되살아나지 않는다
+select pg_temp.as_user('20000000-0000-4000-8000-000000000002');
+set local role authenticated;
+do $$
+declare
+  b1 uuid := (select id from t where name = 'b1');
+  req uuid := gen_random_uuid();
+  created jsonb;
+begin
+  created := public.create_reminder(req, b1, '지울 알람', 'weekly', '09:00', 'Asia/Seoul', null, array[1, 2, 3, 4, 5]);
+  -- 지우기 전 재시도는 같은 알람.
+  if public.create_reminder(req, b1, '지울 알람', 'weekly', '09:00', 'Asia/Seoul', null, array[1, 2, 3, 4, 5])->>'id' <> created->>'id' then
+    raise exception 'retry before delete returned another reminder';
+  end if;
+  perform public.delete_reminder((created->>'id')::uuid);
+  perform pg_temp.expect_error(format($q$select public.create_reminder(%L, %L, '지울 알람', 'weekly', '09:00', 'Asia/Seoul', null, array[1, 2, 3, 4, 5])$q$,
+    req, b1), 'REMINDER_DELETED');
+  if exists (select 1 from jsonb_array_elements(public.list_reminders()) x where x->>'title' = '지울 알람') then
+    raise exception 'deleted reminder came back';
+  end if;
+  if public.reminder_target_due(b1, repeat('c', 64), 10080) <> '[]'::jsonb then
+    raise exception 'deleted reminder still due: %', public.reminder_target_due(b1, repeat('c', 64), 10080);
+  end if;
+  perform pg_temp.expect_error(format('select public.delete_reminder(%L)', created->>'id'), 'NOT_FOUND');
+  -- 새 request_id는 새 알람을 만든다.
+  if public.create_reminder(gen_random_uuid(), b1, '지울 알람', 'weekly', '09:00', 'Asia/Seoul', null, array[1, 2, 3, 4, 5])->>'id' = created->>'id' then
+    raise exception 'new request reused deleted id';
+  end if;
+  -- 지운 표시는 직접 읽거나 지울 수 없다.
+  perform pg_temp.expect_error('select count(*) from public.reminder_deleted_requests', 'permission denied for table reminder_deleted_requests');
+end;
+$$;
+reset role;
+select pass('지운 알람의 request_id로 늦게 다시 만들어도 되살아나지 않고 REMINDER_DELETED를 준다');
 
 select * from finish();
 rollback;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentDevice, DevicesApi } from '../../../../packages/shared/src/automation/devices';
 import { describeJobsError, type JobsApi } from '../../../../packages/shared/src/automation/jobs';
 import type { AgentJob } from '../../../../packages/shared/src/automation/jobStatus';
@@ -16,15 +16,19 @@ export function Jobs({ api, devicesApi, pollMs = 10_000 }: { api: JobsApi; devic
   const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
 
+  // 다시 읽기를 시작할 때마다 번호를 올린다. 늦게 도착한 앞선 응답이 더 새로운 목록(예약 직후 목록 포함)을 덮지 않게 한다.
+  const generation = useRef(0);
   const reload = useCallback(async () => {
+    const mine = ++generation.current;
     try {
       const [nextJobs, nextDevices] = await Promise.all([api.list(), devicesApi.list()]);
+      if (mine !== generation.current) return;
       setJobs(nextJobs);
       setDevices(nextDevices);
       setNow(new Date());
       setError(null);
     } catch (cause) {
-      setError(describeJobsError(cause));
+      if (mine === generation.current) setError(describeJobsError(cause));
     }
   }, [api, devicesApi]);
 
@@ -42,6 +46,8 @@ export function Jobs({ api, devicesApi, pollMs = 10_000 }: { api: JobsApi; devic
   }, [active, pollMs, reload]);
 
   const replace = (job: AgentJob, message?: string) => {
+    // 바꾸기 전에 시작한 다시 읽기는 이 변경을 모른다. 그 응답은 버린다(아래 reload가 번호를 올린다).
+    generation.current += 1;
     setJobs(current => {
       const rest = (current ?? []).filter(item => item.id !== job.id);
       const previous = current?.find(item => item.id === job.id);
