@@ -32,6 +32,7 @@ request_summary(item_id)는 소유자·ready·text 상태를 확인하고 현재
 - 다른 계정·없는 항목·삭제 항목은 모두 `NOT_FOUND`로 같게 거절해 존재 여부를 드러내지 않는다. 파일은 `SUMMARY_TEXT_ONLY`다.
 - 항목이 `deleted`가 되면 트리거가 그 항목의 작업을 지운다. 처리기가 늦게 돌아와도 결과를 남길 행이 없다.
 - 결과 열의 상한(제목 80자, 설명 400자, 태그 3개)은 PR-15 처리기 출력 형식에 맞춰 바꿀 수 있다.
+- `VITE_SUMMARY_ENABLED`는 `envPrefix`(`VITE_SUPABASE_`) 밖에 두고 `vite.config.ts`의 `define`으로 `'true'`/`'false'`만 넣는다(`src/config/publicFlags.ts`). 다른 값은 번들에 들어가지 않는다.
 - 화면은 `VITE_SUMMARY_ENABLED=true`일 때만 텍스트 행에 ‘설명 만들기’를 보인다. 누르면 원문이 외부 AI 모델로 간다는 확인을 먼저 띄우고, 확인한 뒤에만 요청한다. 대기·처리 중에는 3초마다 상태를 다시 읽는다.
 - 검증: pgTAP `supabase/tests/summary_request.sql`(plan 5), vitest `apps/web/src/inbox/summary.test.tsx` 6건. 변형 검사로 삭제 트리거 제거, 실패 재요청 제거, 확인 단계 생략, 폴링 제거, 파일 행 노출이 각각 테스트에 걸리는 것을 확인했다.
 
