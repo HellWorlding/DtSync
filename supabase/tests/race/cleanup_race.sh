@@ -25,31 +25,31 @@ psql_q -c "$as_user" -c "insert into storage.objects (bucket_id, name, owner_id,
 state_of() { psql_q -c "select state from public.items where id = '$1'"; }
 age() { psql_q -c "update public.items set created_at = now() - interval '25 hours' where id = '$1'" >/dev/null; }
 
-# 경우 1: finish_file이 먼저 행을 잠그고 3초 동안 커밋하지 않는다. 그동안 만료 작업은 그 행을 건너뛰어야 한다.
+# 경우 1: finish_file이 먼저 행을 잠그고 3초 동안 커밋하지 않는다. 만료 작업은 남은 2초를 기다리지 않고 그 행을 건너뛰어야 한다.
 age "$first_id"
 psql_q -c "begin" -c "$as_user" -c "select public.finish_file('$first_id')" -c "select pg_sleep(3)" -c "commit" >/dev/null &
 holder=$!
 sleep 1
-started=$(date +%s)
+started=$(date +%s%3N)
 expired=$(psql_q -c "set role service_role" -c "select public.cleanup_expire_pending()" | tail -n1)
-waited=$(( $(date +%s) - started ))
+waited=$(( $(date +%s%3N) - started ))
 wait "$holder"
 first_state=$(state_of "$first_id")
 expired_after=$(psql_q -c "set role service_role" -c "select public.cleanup_expire_pending()" | tail -n1)
-echo "[race-evidence] finish 먼저: 만료 건수=$expired, 만료 대기=${waited}s, 확정 뒤 상태=$first_state, 재실행 만료 건수=$expired_after"
-[[ "$expired" == 0 && "$waited" -lt 2 && "$first_state" == ready && "$expired_after" == 0 ]] || { echo "경우 1 실패" >&2; exit 1; }
+echo "[race-evidence] finish 먼저: 만료 건수=$expired, 만료 대기=${waited}ms, 확정 뒤 상태=$first_state, 재실행 만료 건수=$expired_after"
+[[ "$expired" == 0 && "$waited" -lt 1500 && "$first_state" == ready && "$expired_after" == 0 ]] || { echo "경우 1 실패" >&2; exit 1; }
 
 # 경우 2: 만료 작업이 먼저 행을 잠그고 3초 동안 커밋하지 않는다. finish_file은 기다렸다가 deleted를 돌려받아야 한다.
 age "$second_id"
 psql_q -c "begin" -c "set role service_role" -c "select public.cleanup_expire_pending()" -c "select pg_sleep(3)" -c "commit" >/dev/null &
 holder=$!
 sleep 1
-started=$(date +%s)
+started=$(date +%s%3N)
 finished=$(psql_q -c "$as_user" -c "select public.finish_file('$second_id')->>'state'" | tail -n1)
-waited=$(( $(date +%s) - started ))
+waited=$(( $(date +%s%3N) - started ))
 wait "$holder"
 second_state=$(state_of "$second_id")
 claimable=$(psql_q -c "set role service_role" -c "select count(*) from public.cleanup_claim_deleted(50) where object_key = '$second_key'" | tail -n1)
-echo "[race-evidence] 만료 먼저: finish_file 응답=$finished, 확정 대기=${waited}s, 최종 상태=$second_state, 정리 선점=$claimable"
-[[ "$finished" == deleted && "$waited" -ge 1 && "$second_state" == deleted && "$claimable" == 1 ]] || { echo "경우 2 실패" >&2; exit 1; }
+echo "[race-evidence] 만료 먼저: finish_file 응답=$finished, 확정 대기=${waited}ms, 최종 상태=$second_state, 정리 선점=$claimable"
+[[ "$finished" == deleted && "$waited" -ge 1000 && "$second_state" == deleted && "$claimable" == 1 ]] || { echo "경우 2 실패" >&2; exit 1; }
 echo "[race-evidence] 통과"
