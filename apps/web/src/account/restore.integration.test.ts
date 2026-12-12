@@ -178,6 +178,8 @@ describe.skipIf(!enabled)('복구 연습 (로컬 Supabase)', () => {
     const listed = await bAgain.rpc('list_items', { p_q: null, p_cursor: null, p_limit: 30 });
     expect(listed.error).toBeNull();
     expect(listed.data.items).toHaveLength(1);
+    // 받기 전에 허가를 받는다(PR-23). 실제 앱과 같은 경로다.
+    expect((await bAgain.rpc('authorize_download', { p_id: listed.data.items[0].id })).error).toBeNull();
     const { data: bFile, error: bError } = await bAgain.storage.from(FILE_BUCKET).download(bKey);
     expect(bError).toBeNull();
     const bHash = await sha256(await bFile!.arrayBuffer());

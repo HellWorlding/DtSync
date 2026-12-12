@@ -83,7 +83,7 @@ select ok(
 delete from private.erasure_ledger;
 delete from private.erasure_objects;
 delete from private.erasures;
-insert into auth.users select * from backup_user;
+insert into auth.users (id, email) select id, email from backup_user;
 insert into public.items select * from backup_items;
 set local role service_role;
 create temp table replayed as select public.replay_erasures(array(select subject_hash from ledger)) as n;
