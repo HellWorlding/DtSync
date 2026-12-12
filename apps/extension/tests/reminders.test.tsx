@@ -17,14 +17,21 @@ interface RegisterCall { token: string | null; name: string; secret: string }
  * register_reminder_target만 흉내 내고 나머지는 기존 가상 서버로 넘긴다.
  * 서버처럼 같은 비밀값이면 같은 설치를 돌려주고, 해제된 설치면 TARGET_UNAUTHORIZED를 준다.
  */
-function reminderServer(options: { failNetwork?: number; revoked?: string[]; tooMany?: boolean } = {}) {
+function reminderServer(options: { failNetwork?: number; revoked?: string[]; tooMany?: boolean; active?: string[]; listFails?: boolean } = {}) {
   const base = fakeServer();
   const calls: RegisterCall[] = [];
   const bySecret = new Map<string, { id: string; name: string }>();
   let failNetwork = options.failNetwork ?? 0;
+  let listCalls = 0;
   const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
+    if (url.pathname === '/rest/v1/rpc/list_reminder_targets') {
+      listCalls += 1;
+      if (options.listFails) throw new TypeError('Failed to fetch');
+      const ids = [...(options.active ?? []), ...[...bySecret.values()].map(target => target.id)];
+      return json(200, ids.map(id => ({ id, name: id, created_at: '2026-12-12T00:00:00Z', last_seen_at: null })));
+    }
     if (url.pathname !== '/rest/v1/rpc/register_reminder_target') return base.fetch(input, init);
     const body = JSON.parse(String(init?.body));
     const token = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? null;
@@ -36,7 +43,7 @@ function reminderServer(options: { failNetwork?: number; revoked?: string[]; too
     if (failNetwork > 0) { failNetwork -= 1; throw new TypeError('Failed to fetch'); }
     return json(200, bySecret.get(body.p_secret));
   });
-  return { fetch: fetchImpl as unknown as typeof fetch, calls, targets: bySecret };
+  return { fetch: fetchImpl as unknown as typeof fetch, calls, targets: bySecret, listCalls: () => listCalls };
 }
 
 async function signedIn(userId: string) {
@@ -78,14 +85,41 @@ describe('알람 받을 설치 등록', () => {
     expect(await readRegistration(area, 'user-a')).toEqual({ secret: server.calls[0]!.secret, name: '회사 맥', targetId: 'target-1' });
   });
 
-  it('등록한 설치는 팝업을 다시 열면 서버를 부르지 않고 등록 상태를 보인다', async () => {
+  it('등록한 설치는 팝업을 다시 열면 다시 등록하지 않고 등록 상태를 보인다', async () => {
     const area = await signedIn('user-a');
     await area.set({ [registrationKey('user-a')]: { secret: 'a'.repeat(64), name: '집 PC', targetId: 'target-9' } });
-    const server = reminderServer();
+    const server = reminderServer({ active: ['target-9'] });
     openPopup(area, server);
     expect(await screen.findByText('집 PC')).toBeTruthy();
+    await waitFor(() => expect(server.listCalls()).toBe(1));
     expect(screen.queryByRole('button', { name: '이 Chrome에서 알람 받기' })).toBeNull();
     expect(server.calls).toHaveLength(0);
+    expect((await readRegistration(area, 'user-a'))?.targetId).toBe('target-9');
+  });
+
+  it('등록을 마친 설치를 웹에서 해지하면 팝업이 기록을 지우고 다시 등록할 수 있게 한다', async () => {
+    const area = await signedIn('user-a');
+    const old = 'c'.repeat(64);
+    await area.set({ [registrationKey('user-a')]: { secret: old, name: '집 PC', targetId: 'target-9' } });
+    const server = reminderServer({ active: [] });
+    openPopup(area, server);
+    expect(await screen.findByText(/웹에서 이 Chrome의 알람 받기를 해제했습니다/)).toBeTruthy();
+    expect(await readRegistration(area, 'user-a')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '이 Chrome에서 알람 받기' }));
+    await screen.findByText(/알람 받는 중/);
+    expect(server.calls).toHaveLength(1);
+    expect(server.calls[0]!.secret).not.toBe(old);
+  });
+
+  it('해지 여부를 묻지 못하면 저장한 등록을 그대로 둔다', async () => {
+    const area = await signedIn('user-a');
+    await area.set({ [registrationKey('user-a')]: { secret: 'a'.repeat(64), name: '집 PC', targetId: 'target-9' } });
+    const server = reminderServer({ listFails: true });
+    openPopup(area, server);
+    expect(await screen.findByText('집 PC')).toBeTruthy();
+    await waitFor(() => expect(server.listCalls()).toBe(1));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect((await readRegistration(area, 'user-a'))?.targetId).toBe('target-9');
   });
 
   it('다른 계정으로 로그인하면 앞 계정의 등록을 쓰지 않고 새 비밀값으로 따로 등록한다', async () => {
