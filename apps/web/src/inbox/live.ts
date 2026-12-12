@@ -93,10 +93,17 @@ export function startLiveInbox(source: LiveSource, signal: (revision: number | n
 export function supabaseLiveSource(client: SupabaseClient, userId: string): LiveSource {
   return {
     subscribe(handlers) {
-      const channel = client.channel(`inbox-versions:${userId}`)
+      // wait: 서버가 DB 변경 구독을 실제로 연 뒤에 SUBSCRIBED를 보낸다. 그 전에 저장한 변경을 놓치지 않게 한다.
+      // 이 옵션을 모르는 서버도 DB 구독이 열리면 system 메시지를 보내므로, 그때 한 번 더 ready로 알려 다시 읽는다.
+      const channel = client.channel(`inbox-versions:${userId}`, { config: { postgres_changes_options: { wait: true } } })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'inbox_versions', filter: `owner_id=eq.${userId}` }, payload => {
           const revision = (payload.new as { revision?: unknown } | null)?.revision;
           handlers.onChange(typeof revision === 'number' ? revision : null);
+        })
+        .on('system', {}, (payload: { extension?: string; status?: string }) => {
+          if (payload?.extension !== 'postgres_changes') return;
+          if (payload.status === 'ok') handlers.onStatus('ready');
+          else if (payload.status === 'error') handlers.onStatus('lost');
         })
         .subscribe(status => {
           if (status === 'SUBSCRIBED') handlers.onStatus('ready');

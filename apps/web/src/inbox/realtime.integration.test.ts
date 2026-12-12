@@ -21,13 +21,14 @@ const evidence: string[] = [];
 /** 구독 하나가 받은 신호를 모은다. ready가 될 때까지 기다릴 수 있다. */
 function watch(source: ReturnType<typeof supabaseLiveSource>) {
   const changes: Array<{ revision: number | null; at: number }> = [];
+  const statuses: string[] = [];
   let resolveReady: () => void;
   const ready = new Promise<void>(resolve => { resolveReady = resolve; });
   const handle = source.subscribe({
     onChange: revision => { changes.push({ revision, at: performance.now() }); },
-    onStatus: status => { if (status === 'ready') resolveReady(); },
+    onStatus: status => { statuses.push(status); if (status === 'ready') resolveReady(); },
   });
-  return { changes, ready, close: () => handle.close() };
+  return { changes, statuses, ready, close: () => handle.close() };
 }
 
 async function waitFor(check: () => boolean, ms: number) {
@@ -95,7 +96,9 @@ describe.skipIf(!enabled)('실제 Realtime 구독 (로컬 Supabase)', () => {
     const started = performance.now();
     await sendText(aMac, crypto.randomUUID(), '실시간 확인용 가상 메모', '맥북');
     const committed = performance.now();
-    expect(await waitFor(() => mine.changes.length > 0, 10_000)).toBe(true);
+    const arrived = await waitFor(() => mine.changes.length > 0, 10_000);
+    evidence.push(`구독 상태: ${mine.statuses.join(',')}`);
+    expect(arrived).toBe(true);
     const page = await listItems(aWindows);
     expect(mine.changes[0].revision).toBe(page.revision);
     evidence.push(`저장 요청→응답 ${Math.round(committed - started)}ms, 응답→다른 기기 신호 ${Math.round(mine.changes[0].at - committed)}ms, revision=${page.revision}`);

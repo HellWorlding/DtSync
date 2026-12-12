@@ -180,17 +180,20 @@ describe('Supabase 구독', () => {
   it('자기 계정의 inbox_versions 행만 걸러 구독하고 상태를 바꿔 알린다', () => {
     const calls: Array<{ topic: string; filter: unknown }> = [];
     let onPayload: ((payload: { new: unknown }) => void) | null = null;
+    let onSystem: ((payload: unknown) => void) | null = null;
     let onStatus: ((status: string) => void) | null = null;
+    const options: unknown[] = [];
     const removeChannel = vi.fn(async () => 'ok');
     const channel = {
-      on(_type: string, filter: unknown, callback: (payload: { new: unknown }) => void) {
+      on(type: string, filter: unknown, callback: (payload: never) => void) {
+        if (type === 'system') { onSystem = callback as (payload: unknown) => void; return channel; }
         calls[calls.length - 1].filter = filter;
-        onPayload = callback;
+        onPayload = callback as (payload: { new: unknown }) => void;
         return channel;
       },
       subscribe(callback: (status: string) => void) { onStatus = callback; return channel; },
     };
-    const client = { channel: (topic: string) => { calls.push({ topic, filter: null }); return channel; }, removeChannel };
+    const client = { channel: (topic: string, opts: unknown) => { calls.push({ topic, filter: null }); options.push(opts); return channel; }, removeChannel };
     const seen: Array<string | number | null> = [];
     const handle = supabaseLiveSource(client as unknown as SupabaseClient, USER_A).subscribe({
       onChange: revision => seen.push(revision),
@@ -198,12 +201,16 @@ describe('Supabase 구독', () => {
     });
     expect(calls[0]).toEqual({ topic: `inbox-versions:${USER_A}`,
       filter: { event: '*', schema: 'public', table: 'inbox_versions', filter: `owner_id=eq.${USER_A}` } });
+    expect(options[0]).toEqual({ config: { postgres_changes_options: { wait: true } } });
     onStatus!('SUBSCRIBED');
+    onSystem!({ extension: 'postgres_changes', status: 'ok', message: 'Subscribed to PostgreSQL' });
+    onSystem!({ extension: 'broadcast', status: 'ok' });
     onPayload!({ new: { owner_id: USER_A, revision: 7 } });
     onPayload!({ new: {} });
+    onSystem!({ extension: 'postgres_changes', status: 'error' });
     onStatus!('CHANNEL_ERROR');
     handle.close();
-    expect(seen).toEqual(['ready', 7, null, 'lost']);
+    expect(seen).toEqual(['ready', 'ready', 7, null, 'lost', 'lost']);
     expect(removeChannel).toHaveBeenCalledWith(channel);
   });
 
