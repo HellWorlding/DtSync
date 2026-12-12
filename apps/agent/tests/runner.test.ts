@@ -272,6 +272,27 @@ describe('작업 실행', () => {
     expect(ctx.cli).not.toHaveBeenCalled();
   });
 
+  it('시작 응답이 임대 시간보다 늦게 오면 CLI를 띄우지 않고 잃은 것으로 둔다', async () => {
+    const ctx = await setup([job(1)], async () => ok);
+    ctx.jobs.control.start = () => { ctx.clock.jump(70_000); return null; };
+    expect(await runOnce(ctx.deps, { leaseSeconds: 60 })).toBe('lost');
+    expect(ctx.cli).not.toHaveBeenCalled();
+    expect(ctx.jobs.finished).toEqual([]);
+    expect(ctx.jobs.calls.some(call => call.startsWith('renew'))).toBe(false);
+    expect(await runningMarker.read(home)).toBeNull();
+  });
+
+  it('시작 응답이 늦으면 임대 마감을 시작 요청을 보낸 시각부터 센다', async () => {
+    const ctx = await setup([job(1)], untilAborted);
+    const sent = ctx.clock.now();
+    ctx.jobs.control.start = () => { ctx.clock.jump(30_000); return null; };
+    ctx.jobs.control.renew = () => new AgentApiError('NETWORK');
+    expect(await runOnce(ctx.deps, { leaseSeconds: 60 })).toBe('lost');
+    expect(ctx.cli).toHaveBeenCalledTimes(1);
+    // 응답 시각(30초)부터 세면 90초까지 돈다. 서버 기준 마감인 60초에 멈춘다.
+    expect(ctx.clock.now() - sent).toBe(60_000);
+  });
+
   it('시작 전에 취소되었으면 CLI를 부르지 않는다', async () => {
     const ctx = await setup([job(1)], async () => ok);
     ctx.jobs.control.start = () => new AgentApiError('CANCELED');
