@@ -22,8 +22,19 @@
 
 ## 완료 조건
 
-- [ ] 서울 평일 14시 일정을 주말·시간대가 다른 PC에서 조회해도 원래 지역 기준으로 표시한다.
-- [ ] 동일 발생 ID의 완료·10분 연기를 여러 번 제출해도 한 동작만 확정되고 다른 계정·다른 대상 설치는 발생 건을 소비할 수 없다.
+- [x] 서울 평일 14시 일정을 주말·시간대가 다른 PC에서 조회해도 원래 지역 기준으로 표시한다.
+- [x] 동일 발생 ID의 완료·10분 연기를 여러 번 제출해도 한 동작만 확정되고 다른 계정·다른 대상 설치는 발생 건을 소비할 수 없다.
+
+## 구현 메모 (2026-12-12)
+
+- 실제 경로: 마이그레이션 `supabase/migrations/20261212001700_reminders.sql`(저장소의 시각 번호 규칙을 따름), `packages/shared/src/reminders/schedule.ts`. 테스트는 `supabase/tests/reminders.sql`(pgTAP plan 7), 공용 코드 테스트 자리인 `apps/web/src/reminders/schedule.test.ts`, 경합 스크립트 `supabase/tests/race/reminder_act_race.sh`(CI storage-integration 단계).
+- 대상 설치: 확장이 로그인한 사용자 세션으로 `register_reminder_target(name, secret)`을 부른다. 비밀(64자 16진)은 확장이 만들어 로컬에만 두고 서버는 SHA-256만 둔다. 같은 비밀로 다시 부르면 같은 설치, 남의 설치 비밀이면 `TARGET_UNAUTHORIZED`, 계정당 10곳(`TOO_MANY_TARGETS`). CLI 러너는 필요 없다.
+- 일정: 제목(80자), 일회 날짜 또는 ISO 요일(월=1 … 일=7, 비트로 저장), 분 단위 현지 시각, IANA 시간대(`posix/`·`right/` 제외)를 그대로 둔다. 같은 request_id는 같은 알람, 지난 일회 시각은 `PAST_TIME`, 진행 중 알람 계정당 100.
+- 서머타임: 두 번 나오는 현지 시각은 앞 시각, 사라지는 시각은 그날의 다음 유효 시각(예: 뉴욕 02:30 → 03:00 EDT, 로드하우섬 30분 전환 포함). SQL과 TS가 같은 표로 테스트한다.
+- 발생 건: 알람마다 열린 발생 건은 하나(고유 ID, 일정 시각, 실제 울릴 시각, fire_seq). 확장이 `reminder_target_due`를 부를 때 지난 발생 뒤로 더 새 발생 시각도 지났으면 앞의 것을 missed로 닫고 가장 최근 한 건만 연다(‘놓친 알람’ 기준).
+- 완료·10분 연기: `reminder_act(target, secret, occurrence, fire_seq, done|snooze)`. 알람 행과 발생 행을 잠그고 fire_seq가 지금 값과 같을 때만 확정한다. 다시 내거나 다른 버튼을 동시에 눌러도 `applied=false`와 지금 상태를 돌려준다. 연기한 시각 전 완료는 `NOT_DUE`. 다른 계정은 `TARGET_UNAUTHORIZED`, 같은 계정의 다른 설치는 `NOT_FOUND`.
+- 검증: pgTAP 7건(서머타임 표, 등록, 원래 지역 기준 다음 발생, 대상 설치만 조회, 한 동작만 확정, 놓친 알람 모음, 일회 종료·해지), 경합 스크립트(동시 6건 중 1건만 확정), TS 6건(로스앤젤레스 시간대에서 토요일에 조회해도 ‘12월 14일 (월) 14:00’). 변형 검사로 fire_seq 무시, 중복 시각 뒤 것 선택, 놓친 알람 안 모음, 잠금·설치 확인 제거, 건너뛴 시각 처리 제거, 기준일 무시가 각각 테스트에 걸린다.
+- 남은 일(HK): `supabase db push`. 확장의 등록·알림 화면은 PR-21·PR-22에서 붙인다.
 
 **리뷰에 남길 증거** · 가상 시계 기준의 발생 일정표와 동시 요청 결과.
 

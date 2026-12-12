@@ -44,6 +44,10 @@ DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언
 | `agent_claim_job` (anon) | device_id, secret, lease_seconds → job_id, attempt_id, project_id, provider, prompt, session_id, lease_expires_at 또는 null | 시각이 된 자기 기기 작업 하나. 이미 붙든 작업이 있으면 null. 만료 임대를 먼저 정리 |
 | `agent_start_job` · `agent_renew_job` (anon) | device_id, secret, attempt_id, lease_seconds → lease_expires_at(, cancel_requested) | 지금 시도만. 시작 전 취소는 CANCELED, 오래된 시도는 STALE_ATTEMPT, 만료된 임대 갱신은 LEASE_EXPIRED. CLI는 시작 성공 뒤에만 부른다 |
 | `agent_finish_job` (anon) | device_id, secret, attempt_id, outcome(succeeded·failed·limited·canceled), summary?, error_code?, retry_at? → 작업 | 같은 결과 재전송은 변화 없음, 다른 결과는 ALREADY_FINISHED. limited는 retry_at이 있으면 그 뒤 한 번 더, 없으면 재개 대기. 시작 전에는 failed·canceled만 |
+| `register_reminder_target` · `list_reminder_targets` · `revoke_reminder_target` | name, secret(64자 16진) → id, name / 목록 / 해지 | 로그인 사용자. 비밀은 SHA-256만 저장. 같은 비밀은 같은 설치, 남의 비밀은 TARGET_UNAUTHORIZED. 계정당 10곳(TOO_MANY_TARGETS) |
+| `create_reminder` · `list_reminders` · `delete_reminder` | request_id, target_id, title, kind(once·weekly), local_time(HH:MM), time_zone(IANA), once_date?, weekdays?(ISO 1–7) → 알람(next 포함) | 본인 설치만(TARGET_NOT_FOUND). 같은 request_id는 같은 알람. 지난 일회는 PAST_TIME. 서머타임 중복은 앞 시각, 사라진 시각은 다음 유효 시각 |
+| `reminder_target_due` | target_id, secret, horizon_minutes(1–10080) → 열린 발생 건(occurrence_id, fire_at, fire_seq, overdue …) | 로그인 사용자 + 설치 비밀. 지난 발생 뒤로 더 새 발생이 지났으면 앞의 것은 missed, 가장 최근 하나만 연다 |
+| `reminder_act` | target_id, secret, occurrence_id, fire_seq, action(done·snooze) → applied, occurrence, next | fire_seq가 지금 값일 때만 확정(아니면 applied=false). 연기는 10분, 연기 시각 전 완료는 NOT_DUE. 다른 설치는 NOT_FOUND |
 
 확장 로그인은 별도 세션이다. 웹 `/extension/connect?redirect_uri=https://<확장ID>.chromiumapp.org/&challenge=<S256>&state=…`에서 사용자가 확인하면 `create_extension_link(p_challenge, p_redirect_uri)`가 2분짜리 코드를 돌려주고 웹은 `redirect_uri?code=…&state=…`로 보낸다. 확장은 `POST /functions/v1/extension-exchange {code, verifier, redirect_uri}`로 `token_hash`를 받아 `verifyOtp({token_hash, type: 'magiclink'})`로 세션을 만든다. 코드는 한 번만 쓰이며 verifier·리디렉션·요청 출처(`chrome-extension://<같은 ID>`)가 맞지 않으면 소모되고 `invalid_grant`다.
 
