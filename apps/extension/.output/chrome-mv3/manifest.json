@@ -1,1 +1,0 @@
-{"manifest_version":3,"name":"DTSync","description":"내 기기 사이에 텍스트를 보내고 최근 항목을 복사합니다.","version":"0.1.0","permissions":["identity","storage","contextMenus"],"commands":{"_execute_action":{"suggested_key":{"default":"Ctrl+Shift+Y","mac":"Command+Shift+Y"}}},"action":{"default_title":"DTSync","default_popup":"popup.html"},"background":{"service_worker":"background.js"}}
