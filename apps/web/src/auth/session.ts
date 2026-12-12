@@ -50,3 +50,22 @@ export async function signOutHere(client: Pick<SupabaseClient, 'removeAllChannel
   const { error } = await client.auth.signOut({ scope: 'local' });
   return !error;
 }
+
+/**
+ * 지운 계정이 이 브라우저에 남긴 값을 지운다(PR-24): 기기 이름과 이어 보내기 주소.
+ * 이어 보내기 키는 tus-js-client 형식(`tus::<지문>::<임의값>`)이고 지문은 `dtsync-tus:<계정>/...`이다.
+ */
+export function forgetAccountHere(userId: string, storage: Storage | null = browserStorage()): void {
+  if (!storage) return;
+  try {
+    const uploadPrefix = `tus::dtsync-tus:${userId}/`;
+    const keys: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key === deviceNameKey(userId) || key?.startsWith(uploadPrefix)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+  } catch {
+    // 저장소를 쓸 수 없으면 남길 것도 없다.
+  }
+}

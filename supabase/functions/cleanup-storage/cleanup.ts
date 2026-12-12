@@ -14,6 +14,11 @@ export interface CleanupOptions {
 }
 
 export interface CleanupReport {
+  /** 탈퇴한 계정의 객체(PR-24). */
+  erasedClaimed: number;
+  erasedRemoved: number;
+  erasedFailed: string[];
+  erasuresPurged: number;
   expired: number;
   claimed: number;
   removed: number;
@@ -23,7 +28,12 @@ export interface CleanupReport {
   purged: number;
 }
 
-interface ClaimedRow { id: string; object_key: string; attempts: number }
+interface ClaimedRow { object_key: string; attempts: number }
+
+/** 선점·완료·실패 기록 RPC 이름. 삭제 파일과 탈퇴 계정 객체가 같은 순서로 정리된다. */
+interface Queue { claim: string; complete: string; fail: string }
+const DELETED: Queue = { claim: 'cleanup_claim_deleted', complete: 'cleanup_complete', fail: 'cleanup_fail' };
+const ERASED: Queue = { claim: 'cleanup_claim_erased', complete: 'cleanup_complete_erased', fail: 'cleanup_fail_erased' };
 
 function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -50,27 +60,45 @@ async function removeIsolated(deps: CleanupDeps, keys: string[]): Promise<Map<st
   }
 }
 
-export async function runCleanup(deps: CleanupDeps, options: CleanupOptions = {}): Promise<CleanupReport> {
-  const batchSize = options.batchSize ?? 50;
-  const maxBatches = options.maxBatches ?? 20;
-  const report: CleanupReport = { expired: 0, claimed: 0, removed: 0, failed: [], orphansRemoved: 0, orphansFailed: 0, purged: 0 };
-
-  report.expired = await deps.rpc<number>('cleanup_expire_pending', {});
-
+/** 선점한 키를 지우고, 실패는 기록하고, Storage에서 사라진 것을 DB가 확인한 키만 완료로 표시한다. */
+async function drain(deps: CleanupDeps, queue: Queue, batchSize: number, maxBatches: number) {
+  const result = { claimed: 0, removed: 0, failed: [] as string[] };
   for (let batch = 0; batch < maxBatches; batch += 1) {
-    const claimed = await deps.rpc<ClaimedRow[]>('cleanup_claim_deleted', { p_limit: batchSize }) ?? [];
+    const claimed = await deps.rpc<ClaimedRow[]>(queue.claim, { p_limit: batchSize }) ?? [];
     if (claimed.length === 0) break;
-    report.claimed += claimed.length;
+    result.claimed += claimed.length;
     const keys = claimed.map(row => row.object_key);
     const failures = await removeIsolated(deps, keys);
     for (const [key, message] of failures) {
-      report.failed.push(key);
-      await deps.rpc('cleanup_fail', { p_key: key, p_error: message });
+      result.failed.push(key);
+      await deps.rpc(queue.fail, { p_key: key, p_error: message });
     }
-    // DB가 Storage에서 사라진 것을 확인한 키만 완료로 표시한다.
-    report.removed += await deps.rpc<number>('cleanup_complete', { p_keys: keys.filter(key => !failures.has(key)) });
+    result.removed += await deps.rpc<number>(queue.complete, { p_keys: keys.filter(key => !failures.has(key)) });
     if (claimed.length < batchSize) break;
   }
+  return result;
+}
+
+export async function runCleanup(deps: CleanupDeps, options: CleanupOptions = {}): Promise<CleanupReport> {
+  const batchSize = options.batchSize ?? 50;
+  const maxBatches = options.maxBatches ?? 20;
+  const report: CleanupReport = {
+    erasedClaimed: 0, erasedRemoved: 0, erasedFailed: [], erasuresPurged: 0,
+    expired: 0, claimed: 0, removed: 0, failed: [], orphansRemoved: 0, orphansFailed: 0, purged: 0,
+  };
+
+  // 탈퇴한 계정의 원본을 먼저 지운다. 이미 없는 객체는 완료로 본다.
+  const erased = await drain(deps, ERASED, batchSize, maxBatches);
+  report.erasedClaimed = erased.claimed;
+  report.erasedRemoved = erased.removed;
+  report.erasedFailed = erased.failed;
+
+  report.expired = await deps.rpc<number>('cleanup_expire_pending', {});
+
+  const deleted = await drain(deps, DELETED, batchSize, maxBatches);
+  report.claimed = deleted.claimed;
+  report.removed = deleted.removed;
+  report.failed = deleted.failed;
 
   const orphans = await deps.rpc<string[]>('cleanup_scan_orphans', { p_limit: options.orphanPage ?? 200 }) ?? [];
   const orphanFailures = await removeIsolated(deps, orphans);
@@ -78,5 +106,6 @@ export async function runCleanup(deps: CleanupDeps, options: CleanupOptions = {}
   report.orphansFailed = orphanFailures.size;
 
   report.purged = await deps.rpc<number>('cleanup_purge_markers', {});
+  report.erasuresPurged = await deps.rpc<number>('cleanup_purge_erasures', {});
   return report;
 }

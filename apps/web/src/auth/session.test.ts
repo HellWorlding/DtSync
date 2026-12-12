@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEVICE_NAME_MAX, deviceNameKey, getDeviceName, setDeviceName, signOutHere } from './session';
+import { DEVICE_NAME_MAX, deviceNameKey, forgetAccountHere, getDeviceName, setDeviceName, signOutHere } from './session';
 
 const one = '00000000-0000-4000-8000-000000000001';
 const two = '00000000-0000-4000-8000-000000000002';
@@ -64,5 +64,28 @@ describe('이 기기 로그아웃', () => {
       auth: { signOut: async () => ({ error: new Error('network') }) },
     };
     await expect(signOutHere(client as never)).resolves.toBe(false);
+  });
+});
+
+describe('지운 계정이 이 브라우저에 남긴 값', () => {
+  it('그 계정의 기기 이름과 이어 보내기 주소만 지운다', () => {
+    const values = new Map<string, string>([
+      [deviceNameKey(one), '맥북'],
+      [deviceNameKey(two), '집 Windows'],
+      [`tus::dtsync-tus:${one}/f1/a.bin::0.1`, 'https://storage.example.test/u/1'],
+      [`tus::dtsync-tus:${two}/f2/a.bin::0.2`, 'https://storage.example.test/u/2'],
+      ['other-app', 'x'],
+    ]);
+    const storage = {
+      get length() { return values.size; },
+      key: (index: number) => [...values.keys()][index] ?? null,
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+      removeItem: (key: string) => { values.delete(key); },
+      clear: () => values.clear(),
+    } as Storage;
+    forgetAccountHere(one, storage);
+    expect([...values.keys()].sort()).toEqual([`tus::dtsync-tus:${two}/f2/a.bin::0.2`, deviceNameKey(two), 'other-app'].sort());
+    expect(() => forgetAccountHere(one, null)).not.toThrow();
   });
 });

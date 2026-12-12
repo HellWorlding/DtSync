@@ -36,7 +36,7 @@ Deno.serve(async (request: Request) => {
       },
     });
     // 키 목록 대신 개수만 남긴다.
-    return Response.json({ ...report, failed: report.failed.length });
+    return Response.json({ ...report, failed: report.failed.length, erasedFailed: report.erasedFailed.length });
   } catch (error) {
     console.error('cleanup failed', error instanceof Error ? error.message : error);
     return new Response('cleanup failed', { status: 500 });
