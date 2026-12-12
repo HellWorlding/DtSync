@@ -1,0 +1,20 @@
+.jobs-panel h2 { margin: 4px 0 16px; }
+.job-form { display: grid; gap: 12px; }
+.job-form label { display: grid; gap: 4px; font-size: 14px; }
+.job-form label.inline { display: inline-flex; gap: 6px; align-items: center; margin-right: 16px; }
+.job-form fieldset { border: 1px solid #d6ddd5; border-radius: 9px; padding: 10px 12px; display: grid; gap: 8px; }
+.job-form textarea { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #c7d2c9; resize: vertical; }
+.job-form .hint { color: #69736a; font-size: 13px; margin: 0; }
+.jobs-toolbar { display: flex; align-items: center; justify-content: space-between; margin-top: 24px; }
+.jobs-toolbar button { width: auto; }
+.job-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 12px; }
+.job { padding: 14px; border: 1px solid #d6ddd5; border-radius: 9px; background: white; }
+.job.tone-attention { border-color: #d9a39b; }
+.job.tone-muted { opacity: .65; }
+.job-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.job-head span, .job-detail { color: #69736a; font-size: 13px; }
+.job-prompt { margin: 6px 0; }
+.job-result { white-space: pre-wrap; font-size: 13px; background: #f4f7f4; border-radius: 8px; padding: 8px; max-height: 240px; overflow: auto; }
+.job-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.job-actions button { width: auto; }
+.job-history { font-size: 13px; color: #41644e; margin: 8px 0 0; padding-left: 18px; }

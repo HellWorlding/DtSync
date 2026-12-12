@@ -51,6 +51,11 @@ const FAILURE_REASONS: Record<string, string> = {
   AUTH_EXPIRED: '맥의 CLI 로그인이 만료되었습니다. 맥에서 다시 로그인하세요.',
   TIMEOUT: '실행 시간이 제한을 넘었습니다.',
   PERMISSION_DENIED: '읽기 전용 범위를 벗어난 권한 요청이 있어 멈췄습니다.',
+  CLI_NOT_FOUND: '맥에서 Claude Code CLI를 찾지 못했습니다.',
+  CLI_ERROR: 'Claude Code가 오류로 끝났습니다.',
+  CLI_OUTPUT_UNREADABLE: 'Claude Code의 출력을 읽지 못했습니다.',
+  AGENT_STOPPED: '맥의 실행기가 꺼져 실행을 멈췄습니다.',
+  UNSUPPORTED_PROVIDER: '이 맥의 실행기가 지원하지 않는 작업입니다.',
 };
 
 function failureReason(code: string | null): string {
