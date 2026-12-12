@@ -59,6 +59,27 @@ describe('설명 요청', () => {
     expect(await screen.findByText('설명을 만드는 중입니다…')).toBeTruthy();
   });
 
+  it('늦게 온 첫 조회가 새 요청의 상태를 덮지 않는다', async () => {
+    let releaseFirst: (value: SummaryJob | null) => void = () => {};
+    const done = job('succeeded', { title: '늦은 조회 뒤 결과', summary: '설명입니다.', model_id: 'fake' });
+    let calls = 0;
+    const api = {
+      request: vi.fn(async () => job('queued')),
+      get: vi.fn(() => {
+        calls += 1;
+        if (calls === 1) return new Promise<SummaryJob | null>(resolve => { releaseFirst = resolve; });
+        return Promise.resolve(done);
+      }),
+    } satisfies SummaryApi;
+    render(<SummaryAction itemId="item-1" api={api} pollMs={5} />);
+    fireEvent.click(screen.getByRole('button', { name: '설명 만들기' }));
+    fireEvent.click(screen.getByRole('button', { name: '보내고 설명 만들기' }));
+    expect(await screen.findByText('설명을 만드는 중입니다…')).toBeTruthy();
+    releaseFirst(job('failed', { error_code: 'FAKE_OLD' }));
+    expect(await screen.findByText('늦은 조회 뒤 결과')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '다시 요청' })).toBeNull();
+  });
+
   it('요청이 거절되면 이유를 보여준다', async () => {
     const api = fakeApi([null], Object.assign(new Error('NOT_FOUND'), { message: 'NOT_FOUND' }));
     render(<SummaryAction itemId="item-1" api={api} pollMs={5} />);

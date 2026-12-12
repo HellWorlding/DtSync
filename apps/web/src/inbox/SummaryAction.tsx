@@ -18,26 +18,31 @@ export function SummaryAction({ itemId, api, pollMs = SUMMARY_POLL_MS }: {
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
-  useEffect(() => {
-    api.get(itemId).then(found => { if (alive.current) setJob(found); }, () => {});
+  // 요청을 보낼 때마다 올린다. 그 전에 시작한 조회의 응답은 요청 결과를 덮지 못한다.
+  const epoch = useRef(0);
+  const load = useCallback(() => {
+    const started = epoch.current;
+    api.get(itemId).then(found => { if (alive.current && epoch.current === started) setJob(found); }, () => {});
   }, [api, itemId]);
+
+  useEffect(() => { load(); }, [load]);
 
   const pending = isSummaryPending(job);
   useEffect(() => {
     if (!pending) return;
-    const timer = setInterval(() => {
-      api.get(itemId).then(found => { if (alive.current) setJob(found); }, () => {});
-    }, pollMs);
+    const timer = setInterval(load, pollMs);
     return () => clearInterval(timer);
-  }, [api, itemId, pending, pollMs]);
+  }, [load, pending, pollMs]);
 
   const request = useCallback(async () => {
     setConfirming(false);
     setBusy(true);
     setError(null);
+    epoch.current += 1;
+    const started = epoch.current;
     try {
       const next = await api.request(itemId);
-      if (alive.current) setJob(next);
+      if (alive.current && epoch.current === started) setJob(next);
     } catch (cause) {
       if (alive.current) setError(describeSummaryError(cause));
     } finally {
