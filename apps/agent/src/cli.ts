@@ -67,13 +67,15 @@ export async function main(argv: string[], deps: MainDeps, io: Io): Promise<numb
       if (sub === 'add' && args[0]) {
         const alias = option(args, '--alias');
         const project = await addProject({ path: args[0], alias, cwd: io.cwd }, deps);
-        io.out(`등록했습니다: ${project.alias} (${project.id})`);
+        io.out(project.adopted
+          ? `서버에만 남아 있던 '${project.alias}' 등록을 이 폴더에 이었습니다 (${project.id})`
+          : `등록했습니다: ${project.alias} (${project.id})`);
         return 0;
       }
       if (sub === 'list') {
         const { projects } = await listProjects(deps);
         if (projects.length === 0) io.out('등록한 프로젝트가 없습니다.');
-        const label = { 'ready': '사용 가능', 'missing-folder': '폴더 없음', 'not-on-server': '서버에 없음', 'not-on-this-mac': '이 맥에 경로 없음' };
+        const label = { 'ready': '사용 가능', 'missing-folder': '폴더 없음', 'not-on-server': '서버에 없음', 'not-on-this-mac': '이 맥에 경로 없음(같은 별칭으로 project add 하면 잇고, project remove로 지움)' };
         for (const project of projects) io.out(`${project.alias}\t${project.id}\t${label[project.state]}\t${project.path ?? '-'}`);
         return 0;
       }
