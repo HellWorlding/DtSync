@@ -14,6 +14,10 @@
 
 send_text의 비인증 오류 코드를 `AUTH_REQUIRED`에서 다른 RPC와 같은 `UNAUTHENTICATED`로 맞췄다. `packages/shared/src/inbox/types.ts`가 목록·상세·전송 결과와 전체 오류 코드를 갖고 `text.ts`는 이를 가져다 쓴다. 파일 항목처럼 본문이 없는 상세는 복사하지 않는다. `inbox_reads.sql`에 삭제 후 같은 요청 키 재전송(되살아나지 않음, revision 불변), limit 0·101과 잘못된 커서 거절, 비인증 목록·상세·삭제 거절을 추가했다(plan 3).
 
+**2026-12-12 · PR-04 (GitHub PR #4, 브랜치 `pr/04-text-roundtrip`, PR-03 위에 쌓음)**
+
+`apps/web/src/inbox/Inbox.tsx`를 `useInbox.ts`(초안·요청 키·전송 중·재시도·새로고침·복사·삭제), `TextComposer.tsx`, `InboxList.tsx`, `TextActions.tsx`로 나눴다. 동작은 바꾸지 않았다. `text-flow.test.tsx`(vitest + jsdom + Testing Library 5건)가 실패 후 초안 유지와 같은 요청 키 재시도, 수정 후 새 요청, 전송 중 중복 제출 1회, 클립보드 거절 시 선택용 원문, 계정 변경 시 초안 삭제를 확인한다. 요청 키 재사용이나 중복 제출 방지를 일부러 지우면 해당 테스트가 실패하는 것도 확인했다. 맥 → Windows → 맥 실기기 왕복과 소요 시간 기록은 남아 있다.
+
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.
 
 PR-02~04는 아직 완료가 아니다. 로컬 Supabase 빈 DB에 마이그레이션 4개를 적용하고 `supabase/tests/`의 두 SQL 파일을 `psql -v ON_ERROR_STOP=1`로 각각 실행해 통과했다. 가상 계정의 원문·크기 경계·재시도·검색·페이지 이동·계정 격리·삭제를 확인했다. 실제 인증과 두 기기 왕복은 미검증이다. `supabase test db`는 두 파일이 TAP 계획을 출력하지 않아 실패한다. TAP 형식으로 전환하거나 직접 psql 실행 방법을 명시해야 한다.
