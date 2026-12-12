@@ -2,7 +2,7 @@
 
 | 상위 작업 | 선행 PR | 예상 변경량 | 상태 |
 |---|---|---:|---|
-| T3 | [PR-03](PR-03-inbox-read-delete.md) | 약 480줄 | 초안 PR 열림 · 구현 예정 |
+| T3 | [PR-03](PR-03-inbox-read-delete.md) | 약 480줄 | 코드·SQL 테스트 완료 · 실제 Storage API 확인 대기 |
 
 ## 사용자에게 생기는 변화
 
