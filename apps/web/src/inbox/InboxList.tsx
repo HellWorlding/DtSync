@@ -3,9 +3,15 @@ import { TextActions } from './TextActions';
 import { FileActions } from './FileActions';
 import { formatBytes } from '../files/useFileInput';
 
-export function InboxList({ items, loading, fallback, downloading = null, onCopy, onDelete, onDownload = () => {} }: {
+export function InboxList({ items, loading, fallback, downloading = null, query = '', hasMore = false, loadingMore = false,
+  onCopy, onDelete, onDownload = () => {}, onMore = () => {} }: {
   items: InboxItem[];
   loading: boolean;
+  /** 지금 검색어. 비어 있으면 전체 목록이다. */
+  query?: string;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onMore?: () => void;
   fallback: { id: string; body: string } | null;
   downloading?: string | null;
   onCopy: (id: string) => void;
@@ -13,9 +19,9 @@ export function InboxList({ items, loading, fallback, downloading = null, onCopy
   onDownload?: (id: string) => void;
 }) {
   return <>
-    <h3>최근 항목</h3>
+    <h3>{query ? '검색 결과' : '최근 항목'}</h3>
     {loading && <p className="hint" role="status">불러오는 중…</p>}
-    {!loading && items.length === 0 && <p className="hint">아직 보낸 항목이 없습니다.</p>}
+    {!loading && items.length === 0 && <p className="hint">{query ? `‘${query}’와 맞는 항목이 없습니다.` : '아직 보낸 항목이 없습니다.'}</p>}
     <ul className="inbox-list">
       {items.map(item => <li key={item.id}>
         <div className="item-meta"><span>{item.source_label || '기기'}</span><time dateTime={item.ready_at}>{new Date(item.ready_at).toLocaleString()}</time></div>
@@ -29,5 +35,8 @@ export function InboxList({ items, loading, fallback, downloading = null, onCopy
           onDownload={() => onDownload(item.id)} onDelete={() => onDelete(item.id)} />}
       </li>)}
     </ul>
+    {hasMore && <button className="secondary inbox-more" type="button" onClick={onMore} disabled={loadingMore || loading}>
+      {loadingMore ? '불러오는 중…' : '더 보기'}
+    </button>}
   </>;
 }

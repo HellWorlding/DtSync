@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { useInbox } from './useInbox';
 import { TextComposer } from './TextComposer';
 import { InboxList } from './InboxList';
+import { InboxSearch } from './InboxSearch';
 import { FileComposer } from '../files/FileComposer';
 import { filesFromClipboard, useFileInput } from '../files/useFileInput';
 import { useFileTransfer } from '../files/useFileTransfer';
@@ -67,7 +68,9 @@ export function Inbox({ client, sourceLabel, transport, live, liveEnvironment }:
     {files.error && <p className="error" role="alert">{files.error}</p>}
     {inbox.loadError && <p className="error" role="alert">{inbox.loadError}</p>}
     {inbox.notice && <p className="success" role="status">{inbox.notice}</p>}
+    <InboxSearch onSearch={inbox.search} />
     <InboxList items={inbox.items} loading={inbox.loading} fallback={inbox.fallback} downloading={files.downloading}
+      query={inbox.query} hasMore={inbox.nextCursor !== null} loadingMore={inbox.loadingMore} onMore={() => void inbox.loadMore()}
       onCopy={id => void inbox.copy(id)} onDelete={id => void inbox.remove(id)} onDownload={id => void files.download(id)} />
   </section>;
 }

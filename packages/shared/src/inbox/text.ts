@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { InboxItemDetail, InboxItemSummary, InboxPage, SentText } from './types';
+import type { InboxCursor, InboxItemDetail, InboxItemSummary, InboxPage, SentText } from './types';
 
 export type { InboxItemDetail, InboxPage } from './types';
 /** 목록 한 줄. 이전 이름을 유지한다. */
@@ -17,8 +17,13 @@ export async function sendText(client: SupabaseClient, requestId: string, body: 
   return sent;
 }
 
-export async function listItems(client: SupabaseClient): Promise<InboxPage> {
-  const { data, error } = await client.rpc('list_items', { p_q: null, p_cursor: null, p_limit: 30 });
+export const PAGE_SIZE = 30;
+
+/** 목록 한 쪽. q는 제목·파일 이름·본문의 부분 문자열(대소문자 무시), cursor는 앞 쪽의 next_cursor다. */
+export async function listItems(client: SupabaseClient,
+  options: { q?: string | null; cursor?: InboxCursor | null; limit?: number } = {}): Promise<InboxPage> {
+  const q = options.q?.trim() ? options.q : null;
+  const { data, error } = await client.rpc('list_items', { p_q: q, p_cursor: options.cursor ?? null, p_limit: options.limit ?? PAGE_SIZE });
   if (error) throw error;
   return data as InboxPage;
 }
