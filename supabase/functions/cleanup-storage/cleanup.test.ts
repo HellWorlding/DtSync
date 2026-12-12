@@ -9,6 +9,8 @@ function fakeWorld() {
   const rows: Array<{ key: string; state: 'ready' | 'deleted'; nextAt: number; attempts: number; removed: boolean; error?: string }> = [];
   const brokenKeys = new Set<string>();
   const faults = { completeLost: 0, removeLostAfterDelete: 0 };
+  /** 탈퇴한 계정이 남긴 객체 키 대기열(PR-24). 계정 행은 이미 없다. */
+  const erased: Array<{ key: string; nextAt: number; attempts: number; error?: string }> = [];
   let cursor = '';
 
   const deps: CleanupDeps = {
@@ -44,6 +46,28 @@ function fakeWorld() {
         return names.filter(key => !rows.some(row => row.key === key && (row.state === 'ready' || !row.removed))) as T;
       }
       if (name === 'cleanup_purge_markers') return 0 as T;
+      if (name === 'cleanup_claim_erased') {
+        const due = erased.filter(row => row.nextAt <= now).slice(0, Number(args.p_limit));
+        for (const row of due) {
+          row.nextAt = now + lease * 2 ** Math.min(row.attempts, 8);
+          row.attempts += 1;
+        }
+        return due.map(row => ({ object_key: row.key, attempts: row.attempts })) as T;
+      }
+      if (name === 'cleanup_complete_erased') {
+        let count = 0;
+        for (const key of args.p_keys as string[]) {
+          const index = erased.findIndex(row => row.key === key);
+          if (index >= 0 && !objects.has(key)) { erased.splice(index, 1); count += 1; }
+        }
+        return count as T;
+      }
+      if (name === 'cleanup_fail_erased') {
+        const row = erased.find(candidate => candidate.key === args.p_key)!;
+        row.error = String(args.p_error);
+        return undefined as T;
+      }
+      if (name === 'cleanup_purge_erasures') return 0 as T;
       throw new Error(`unexpected rpc ${name}`);
     },
     async remove(keys) {
@@ -54,7 +78,12 @@ function fakeWorld() {
   };
 
   return {
-    deps, objects, rows, brokenKeys, faults,
+    deps, objects, rows, brokenKeys, faults, erased,
+    /** 계정을 지운 직후의 상태: 객체는 Storage에 남고 키만 대기열에 있다. */
+    addErased(key: string) {
+      objects.add(key);
+      erased.push({ key, nextAt: 0, attempts: 0 });
+    },
     addFile(key: string, state: 'ready' | 'deleted') {
       objects.add(key);
       rows.push({ key, state, nextAt: 0, attempts: 0, removed: false });
@@ -133,5 +162,30 @@ describe('runCleanup', () => {
     const second = await runCleanup(world.deps, { orphanPage: 2 });
     expect(first.orphansRemoved + second.orphansRemoved).toBe(3);
     expect(world.objects).toEqual(new Set(['o/0-live']));
+  });
+
+  it('탈퇴한 계정의 객체를 지우고, 실패한 키는 다음 실행에서 마무리한다', async () => {
+    const world = fakeWorld();
+    world.addErased('gone-user/a');
+    world.addErased('gone-user/b');
+    world.addErased('gone-user/already-removed');
+    world.objects.delete('gone-user/already-removed');
+    world.addFile('other-user/a', 'ready');
+    world.brokenKeys.add('gone-user/b');
+
+    const first = await runCleanup(world.deps);
+    expect(first).toMatchObject({ erasedClaimed: 3, erasedRemoved: 2, erasedFailed: ['gone-user/b'] });
+    expect(world.erased).toEqual([expect.objectContaining({ key: 'gone-user/b', error: 'storage backend unavailable' })]);
+    // 다른 계정의 같은 이름 객체는 남는다.
+    expect(world.objects.has('other-user/a')).toBe(true);
+
+    // 실패한 키는 간격이 늘어나 곧바로 다시 잡지 않는다.
+    expect((await runCleanup(world.deps)).erasedClaimed).toBe(0);
+    world.brokenKeys.clear();
+    world.advance(1000);
+    const last = await runCleanup(world.deps);
+    expect(last).toMatchObject({ erasedClaimed: 1, erasedRemoved: 1, erasedFailed: [] });
+    expect(world.erased).toEqual([]);
+    expect(world.objects).toEqual(new Set(['other-user/a']));
   });
 });

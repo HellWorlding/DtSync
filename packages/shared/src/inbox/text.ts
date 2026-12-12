@@ -56,6 +56,8 @@ export function describeError(error: unknown): string {
       ? `오늘 받을 수 있는 양을 다 썼습니다. ${formatResetTime(resetsAt)}부터 다시 받을 수 있습니다.`
       : '오늘 받을 수 있는 양을 다 썼습니다. 내일 다시 받아 주세요.';
   }
+  if (message.includes('REAUTH_REQUIRED')) return '계정을 지우려면 비밀번호를 다시 입력해 주세요.';
+  if (message.includes('ACCOUNT_CLOSED')) return '이 계정은 이미 삭제되었습니다.';
   if (message.includes('REQUEST_CONFLICT')) return '이 전송 요청이 다른 내용과 충돌했습니다. 내용을 수정한 뒤 다시 보내 주세요.';
   if (message.includes('NOT_FOUND')) return '항목을 찾을 수 없습니다. 목록을 새로고침해 주세요.';
   if (message.includes('JWT') || message.includes('UNAUTHENTICATED')) return '로그인이 만료되었습니다. 다시 로그인해 주세요.';
