@@ -1,0 +1,21 @@
+{
+  "name": "@dtsync/agent",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "맥에서 DTSync 작업을 받을 로컬 실행기",
+  "bin": { "dtsync-agent": "dist/cli.js" },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

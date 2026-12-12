@@ -1,0 +1,11 @@
+.usage { margin-top: 18px; padding-top: 14px; border-top: 1px solid #d6ddd5; text-align: left; }
+.usage-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.usage-heading h2 { margin: 0; font-size: 16px; }
+.usage-heading button { width: auto; padding: 6px 10px; }
+.usage dl { display: grid; gap: 10px; margin: 12px 0 0; }
+.usage dl div { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: baseline; }
+.usage dt { font-size: 14px; }
+.usage dd { margin: 0; font-size: 13px; color: #41644e; font-variant-numeric: tabular-nums; }
+.usage progress { grid-column: 1 / -1; width: 100%; height: 8px; }
+.usage-notes { margin: 10px 0 0; padding-left: 18px; font-size: 13px; color: #8a4b12; }
+.usage .hint { margin: 8px 0 0; font-size: 12px; color: #69736a; }

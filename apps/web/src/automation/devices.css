@@ -1,0 +1,17 @@
+.devices-panel h2 { margin: 8px 0; letter-spacing: -.04em; }
+.pairing-code { display: grid; gap: 6px; margin: 16px 0 0; padding: 14px; border-radius: 9px; background: #eef3ef; }
+.pairing-code strong { font-size: 26px; letter-spacing: .08em; }
+.pairing-code pre { margin: 0; white-space: pre-wrap; font-size: 13px; }
+.device-list { list-style: none; padding: 0; margin: 20px 0 0; display: grid; gap: 12px; }
+.device-list > li { padding: 14px; border: 1px solid #d6ddd5; border-radius: 9px; background: white; }
+.device-list > li > div { display: grid; gap: 4px; }
+.device-list > li > div span { color: #69736a; font-size: 13px; }
+.device-list > li.revoked { opacity: .6; }
+.device-list ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 10px 0 0; }
+.device-list ul li { font-size: 13px; background: #eef3ef; border-radius: 999px; padding: 2px 10px; }
+.device-list .confirm { color: #a03d32; font-size: 14px; }
+.device-list .confirm button { width: auto; margin-right: 8px; }
+.danger { background: #a03d32; }
+.device-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.device-actions button { width: auto; }
+.notice { color: #2f5c3e; background: #eef6ef; border-radius: 8px; padding: 8px 12px; }
