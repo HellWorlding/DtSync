@@ -38,6 +38,31 @@ export async function readRegistration(area: StorageArea, userId: string): Promi
   return isRegistration(value) ? value : null;
 }
 
+/**
+ * 저장한 등록이 아직 살아 있는지 서버에 묻는다. 웹에서 해지했으면 기록을 지우고 revoked를 돌려준다.
+ * 연결이 안 되거나 로그인이 만료돼 확인하지 못하면 기록을 그대로 둔다.
+ */
+export async function verifyRegistration(client: Pick<SupabaseClient, 'rpc'>, area: StorageArea, userId: string):
+  Promise<{ record: ReminderRegistration | null; revoked: boolean }> {
+  const record = await readRegistration(area, userId);
+  if (!record?.targetId) return { record, revoked: false };
+  let targets: unknown;
+  try {
+    const { data, error } = await client.rpc('list_reminder_targets');
+    if (error) return { record, revoked: false };
+    targets = data;
+  } catch {
+    return { record, revoked: false };
+  }
+  if (!Array.isArray(targets)) return { record, revoked: false };
+  if (targets.some(target => (target as { id?: unknown }).id === record.targetId)) return { record, revoked: false };
+  // 묻는 사이에 다시 등록했으면 새 기록을 지우지 않는다.
+  const current = await readRegistration(area, userId);
+  if (current?.secret !== record.secret || current.targetId !== record.targetId) return { record: current, revoked: false };
+  await area.remove(registrationKey(userId));
+  return { record: null, revoked: true };
+}
+
 export class RegisterError extends Error {
   constructor(readonly code: string) {
     super(code);
