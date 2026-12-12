@@ -1,0 +1,62 @@
+name: db
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  supabase-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: supabase/setup-cli@v1
+        with:
+          # latest는 GitHub API 조회 한도에 걸려 실패할 수 있어 고정한다.
+          version: 3.6.0
+      # 로컬 Supabase DB만 띄워 빈 DB에 마이그레이션을 적용하고 pgTAP 테스트를 돌린다. 원격 DB에는 접속하지 않는다.
+      - run: supabase db start
+      - run: supabase test db
+
+  storage-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.6.0
+      - run: npm ci
+      # 로컬 Supabase(DB·인증·Storage·Realtime·API 게이트웨이)만 띄운다. 원격 프로젝트에는 접속하지 않는다.
+      - run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,postgres-meta
+      # 로컬 개발용 키를 환경 변수로만 넘기고 출력하지 않는다.
+      - name: Storage API integration
+        run: |
+          supabase status -o env > "$RUNNER_TEMP/local-supabase.env"
+          set -a; . "$RUNNER_TEMP/local-supabase.env"; set +a
+          rm "$RUNNER_TEMP/local-supabase.env"
+          export DTSYNC_IT_URL="$API_URL"
+          export DTSYNC_IT_PUBLISHABLE_KEY="${PUBLISHABLE_KEY:-$ANON_KEY}"
+          export DTSYNC_IT_SECRET_KEY="${SECRET_KEY:-$SERVICE_ROLE_KEY}"
+          echo "::add-mask::$DTSYNC_IT_PUBLISHABLE_KEY"
+          echo "::add-mask::$DTSYNC_IT_SECRET_KEY"
+          export DTSYNC_IT_REQUIRED=1
+          npm run test:integration -w apps/web
+          # PR-08: 만료 작업과 finish_file이 같은 행을 두고 겨룰 때 먼저 잠근 쪽만 이기는지 두 연결로 확인한다.
+          DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/cleanup_race.sh
+          # PR-15: 설명 처리기 둘이 같은 계정의 작업을 동시에 선점해도 하루 예산을 넘지 않는지 확인한다.
+          DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/summary_budget_race.sh
+          # PR-17: 같은 기기의 실행기 여럿이 동시에 claim해도 실행권은 하나만 나가는지 실제 연결로 확인한다.
+          DTSYNC_RACE_DB_URL="$DB_URL" bash supabase/tests/race/job_claim_race.sh
+          # PR-11: 같은 계정 두 브라우저 세션과 다른 계정 하나로 실제 로컬 Supabase에서 왕복을 확인한다.
+          cd apps/web
+          npx playwright install --with-deps chromium
+          npx playwright test -c playwright.e2e.config.ts
