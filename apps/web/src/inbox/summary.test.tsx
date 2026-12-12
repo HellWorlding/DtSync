@@ -59,6 +59,13 @@ describe('설명 요청', () => {
     expect(await screen.findByText('설명을 만드는 중입니다…')).toBeTruthy();
   });
 
+  it('실패 이유를 사용자 문구로 보여준다', async () => {
+    const api = fakeApi([job('failed', { error_code: 'BUDGET_EXHAUSTED' })]);
+    render(<SummaryAction itemId="item-1" api={api} pollMs={5} />);
+    expect(await screen.findByText('오늘 만들 수 있는 설명을 다 썼습니다. 내일 다시 요청해 주세요.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '다시 요청' })).toBeTruthy();
+  });
+
   it('요청이 거절되면 이유를 보여준다', async () => {
     const api = fakeApi([null], Object.assign(new Error('NOT_FOUND'), { message: 'NOT_FOUND' }));
     render(<SummaryAction itemId="item-1" api={api} pollMs={5} />);

@@ -46,3 +46,18 @@ export function describeSummaryError(error: unknown): string {
   if (message.includes('JWT') || message.includes('UNAUTHENTICATED')) return '로그인이 만료되었습니다. 다시 로그인해 주세요.';
   return '설명을 요청하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.';
 }
+
+/** 실패한 작업의 error_code를 사용자 문구로 바꾼다. 코드는 처리기(process-summary)가 정한다. */
+export function describeSummaryFailure(errorCode: string | null): string {
+  switch (errorCode) {
+    case 'BUDGET_EXHAUSTED': return '오늘 만들 수 있는 설명을 다 썼습니다. 내일 다시 요청해 주세요.';
+    case 'REFUSED': return '이 텍스트는 설명을 만들 수 없습니다.';
+    case 'BAD_OUTPUT': return '설명 결과가 올바르지 않아 버렸습니다. 다시 요청해 주세요.';
+    case 'PROVIDER_BUSY': return '설명 서비스가 바빠 만들지 못했습니다. 잠시 뒤 다시 요청해 주세요.';
+    case 'UNCERTAIN':
+    case 'TIMEOUT':
+    case 'WORKER_LOST':
+      return '설명을 만드는 중 연결이 끊겼습니다. 다시 요청해 주세요.';
+    default: return '설명을 만들지 못했습니다.';
+  }
+}
