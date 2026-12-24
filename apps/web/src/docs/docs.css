@@ -9,9 +9,17 @@
 /* Without this the browser scrolls or selects instead of delivering pen movement. */
 .doc-surface[data-drawing="true"] { touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
 .doc-surface[data-drawing="true"] .doc-text { pointer-events: none; }
-/* Lines never wrap and have a fixed height, so a mark next to line 12 stays next to line 12 on every device. */
+/* Zoom enlarges the page as one piece; ink coordinates stay in unscaled page pixels. */
+.doc-sizer { position: relative; min-width: 100%; min-height: 30rem; overflow: hidden; }
+.doc-page { position: relative; transform-origin: 0 0; }
+.doc-zoom { min-width: 3.5rem; text-align: center; font-variant-numeric: tabular-nums; font-size: 14px; }
+/* Lines never wrap and have a fixed height, so a mark next to line 12 stays next to line 12 on every device.
+   Ligatures, kerning and letter spacing are off so each character takes one cell. Horizontal positions still
+   depend on the device's own monospace font; no font file is shipped. */
 .doc-text { display: block; min-width: 100%; min-height: 30rem; margin: 0; padding: 16px; border: 0; border-radius: 0; resize: none; overflow: hidden; background: transparent; color: #202722;
-  font: 15px/24px ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK KR', monospace; white-space: pre; tab-size: 2; }
+  font: 15px/24px ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK KR', monospace; white-space: pre; tab-size: 2;
+  font-variant-ligatures: none; font-kerning: none; letter-spacing: 0; }
+.doc-surface[data-view-only="true"] .doc-text { cursor: default; }
 .doc-text:focus { outline: none; }
 .doc-ink { position: absolute; left: 0; top: 0; pointer-events: none; }
 .doc-ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; }

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { beginFile, finishFile, sealFile, FILE_BUCKET, type FileReservation, type FinishedFile, type SealedFile } from '../../../../packages/shared/src/inbox/files';
+import type { ItemLifetime } from '../../../../packages/shared/src/inbox/types';
 import { uploadResumable, type ResumableState } from './resumable';
 
 const RESUMABLE_THRESHOLD = 6 * 1024 * 1024;
@@ -10,6 +11,8 @@ interface TransferOptions {
   sourceLabel: string | null;
   ownerId: string;
   requestId: string;
+  // Fixed for this transfer; every retry of the reservation sends the same value.
+  lifetime?: ItemLifetime;
   supabaseUrl: string;
   publishableKey: string;
   onProgress?: (uploaded: number, total: number) => void;
@@ -53,7 +56,7 @@ export function createFileTransfer(client: SupabaseClient, options: TransferOpti
       if (!sealed) sealed = await sealFile(options.key, options.ownerId, options.requestId, options.file, options.sourceLabel);
       const total = sealed.blob.size;
       if (!reservation) {
-        reservation = await beginFile(client, options.requestId, sealed, options.ownerId);
+        reservation = await beginFile(client, options.requestId, sealed, options.ownerId, options.lifetime ?? null);
         await sessionHeaders();
         if (reservation.state === 'deleted') throw new Error('ITEM_DELETED');
       }

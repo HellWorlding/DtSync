@@ -199,3 +199,60 @@ test('다른 계정은 항목도 변경 신호도 받지 않는다', async ({ br
   await expect(strangerPage.getByText('아직 보낸 항목이 없습니다.')).toBeVisible();
   await expect(strangerPage.locator('.inbox-list li')).toHaveCount(0);
 });
+
+test('자동 삭제를 고른 항목은 시간이 지나면 모든 기기와 서버에서 사라진다', async ({ browser }) => {
+  const user = await createUser();
+  const mac = await open(browser, user, '맥북');
+  const windows = await open(browser, user, '집 Windows');
+  for (const page of [mac, windows]) await expect(page.getByText('실시간 연결이 끊겨')).toHaveCount(0, { timeout: 15_000 });
+  await mac.waitForTimeout(2_000);
+
+  const marker = `가상 비밀 설정 ${randomUUID()}`;
+  await mac.getByLabel('자동 삭제').selectOption({ label: '10분 뒤' });
+  await sendText(mac, `${marker}\nSYNTHETIC_KEY=not-a-real-value`);
+  await sendText(mac, `남겨 둘 메모 ${randomUUID()}`);
+  const received = windows.locator('.inbox-list li', { hasText: marker });
+  await expect(received).toBeVisible({ timeout: 15_000 });
+  await expect(received.getByText('에 자동 삭제')).toBeVisible();
+  await expect(mac.locator('.inbox-list li', { hasText: marker }).getByText('에 자동 삭제')).toBeVisible();
+
+  // The lifetime is stored next to the ciphertext; the content itself stays unreadable.
+  const before = await storedRows(user.id);
+  expect(before).toHaveLength(2);
+  expect(before.filter(row => row.expires_at !== null)).toHaveLength(2);
+  expect(before.every(row => row.expires_in_seconds === 600)).toBe(true);
+  expect(JSON.stringify(before)).not.toContain('SYNTHETIC_KEY');
+
+  // Ten minutes pass for the first item only, then the scheduled sweep runs.
+  const target = before.find(row => row.ready_at === before.map(item => String(item.ready_at)).sort()[0])!;
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const patched = await fetch(`${api}/rest/v1/items?id=eq.${target.id}`, {
+    method: 'PATCH', headers: { ...adminHeaders, Prefer: 'return=minimal' }, body: JSON.stringify({ expires_at: past }),
+  });
+  expect(patched.ok, `advance expiry: ${patched.status}`).toBe(true);
+  const swept = await fetch(`${api}/rest/v1/rpc/expire_items`, { method: 'POST', headers: adminHeaders, body: JSON.stringify({ p_limit: 200 }) });
+  expect(swept.ok, `expire_items: ${swept.status}`).toBe(true);
+  expect(await swept.json()).toBe(1);
+
+  for (const page of [mac, windows]) {
+    await expect(page.locator('.inbox-list li', { hasText: marker })).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator('.inbox-list li', { hasText: '남겨 둘 메모' })).toHaveCount(1);
+  }
+  const after = await storedRows(user.id);
+  const erased = after.find(row => row.id === target.id)!;
+  expect(erased.state).toBe('deleted');
+  expect(erased.enc_meta).toBeNull();
+  expect(erased.enc_body).toBeNull();
+  expect(after.filter(row => row.state === 'ready')).toHaveLength(1);
+
+  // An ordinary account cannot run the sweep itself.
+  const token = await mac.evaluate(() => {
+    const name = Object.keys(localStorage).find(key => key.startsWith('sb-') && key.endsWith('-auth-token'));
+    return name ? JSON.parse(localStorage.getItem(name)!).access_token as string : '';
+  });
+  const refused = await fetch(`${api}/rest/v1/rpc/expire_items`, {
+    method: 'POST', body: JSON.stringify({ p_limit: 200 }),
+    headers: { apikey: process.env.DTSYNC_E2E_PUBLISHABLE!, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  });
+  expect(refused.ok).toBe(false);
+});

@@ -61,6 +61,28 @@ begin
   perform public.send_text(gen_random_uuid(), repeat('A', 40), repeat('A', 40), auth.uid());
 end $$;
 reset role;
+-- Deleted files whose objects are not yet removed still count, so deleting cannot outrun cleanup.
+insert into auth.users (id, email) values ('90000000-0000-4000-8000-000000000003', 'quota-uncleaned@example.test');
+insert into public.items (owner_id, request_id, request_hash, kind, state, object_key, expected_bytes, deleted_at)
+select '90000000-0000-4000-8000-000000000003', gen_random_uuid(), '\x00', 'file', 'deleted',
+       '90000000-0000-4000-8000-000000000003/' || gen_random_uuid(), 29, now()
+from generate_series(1, 200);
+select set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000003', true);
+set local role authenticated;
+do $$
+begin
+  begin
+    perform public.begin_file(gen_random_uuid(), repeat('A', 40), 29, auth.uid());
+    raise exception 'file accepted while 200 deleted files await cleanup';
+  exception when raise_exception then if sqlerrm <> 'QUOTA_EXCEEDED' then raise; end if; end;
+  perform public.send_text(gen_random_uuid(), repeat('A', 40), repeat('A', 40), auth.uid());
+end $$;
+reset role;
+update public.items set cleanup_completed_at = now()
+where owner_id = '90000000-0000-4000-8000-000000000003' and kind = 'file';
+set local role authenticated;
+select public.begin_file(gen_random_uuid(), repeat('A', 40), 29, auth.uid());
+reset role;
 select pass('account quotas hold and retries are still answered');
 select * from finish();
 rollback;

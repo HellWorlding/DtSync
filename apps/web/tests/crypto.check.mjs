@@ -34,6 +34,55 @@ try {
   // macOS may deliver decomposed Hangul; Windows composed. Both must open the same key.
   await lib.openAccountKey(passphrase.normalize('NFD'), owner, wrapped);
 
+  // Changing the passphrase re-wraps the same key: old items stay readable, the old passphrase stops working.
+  {
+    const changeRequest = '10000000-0000-4000-8000-0000000000aa';
+    const before = await lib.sealText(key, '문구를 바꾸기 전에 보낸 가상 메모', lib.itemContext(owner, changeRequest, 'body'));
+    const nextPassphrase = '새로 정한 가상 문구 synthetic';
+    const rewrapped = await lib.rewrapAccountKey(passphrase, nextPassphrase, owner, wrapped, lib.MIN_KDF_ITERATIONS);
+    assert.notEqual(rewrapped.wrapped_key, wrapped.wrapped_key);
+    assert.notEqual(rewrapped.salt, wrapped.salt);
+    assert.equal(rewrapped.wrapped_key.length, 84);
+    assert.match(rewrapped.salt, /^[A-Za-z0-9+/]{22,44}={0,2}$/);
+    assert.ok(!JSON.stringify(rewrapped).includes(nextPassphrase) && !JSON.stringify(rewrapped).includes(passphrase));
+    const afterChange = await lib.openAccountKey(nextPassphrase, owner, rewrapped);
+    assert.equal(afterChange.extractable, false);
+    assert.equal(await lib.openText(afterChange, before, lib.itemContext(owner, changeRequest, 'body')), '문구를 바꾸기 전에 보낸 가상 메모');
+    await fails(lib.openAccountKey(passphrase, owner, rewrapped), 'WRONG_PASSPHRASE');
+    await lib.openAccountKey(nextPassphrase.normalize('NFD'), owner, rewrapped);
+    const fromDecomposed = await lib.rewrapAccountKey(passphrase.normalize('NFD'), nextPassphrase.normalize('NFD'), owner, wrapped, lib.MIN_KDF_ITERATIONS);
+    await lib.openAccountKey(nextPassphrase.normalize('NFC'), owner, fromDecomposed);
+    await fails(lib.rewrapAccountKey(passphrase + '!', nextPassphrase, owner, wrapped, lib.MIN_KDF_ITERATIONS), 'WRONG_PASSPHRASE');
+    await fails(lib.rewrapAccountKey(passphrase, nextPassphrase, other, wrapped, lib.MIN_KDF_ITERATIONS), 'WRONG_PASSPHRASE');
+    await fails(lib.rewrapAccountKey(passphrase, passphrase, owner, wrapped, lib.MIN_KDF_ITERATIONS), 'PASSPHRASE_UNCHANGED');
+    await fails(lib.rewrapAccountKey(passphrase, passphrase.normalize('NFD'), owner, wrapped, lib.MIN_KDF_ITERATIONS), 'PASSPHRASE_UNCHANGED');
+    await fails(lib.rewrapAccountKey(passphrase, 'short', owner, wrapped, lib.MIN_KDF_ITERATIONS), 'PASSPHRASE_TOO_SHORT');
+    await fails(lib.rewrapAccountKey(passphrase, nextPassphrase, owner, wrapped, 1000), 'INVALID_ACCOUNT_KEY');
+    // The server swaps the record only if it still holds the one this device read.
+    let record = wrapped;
+    const requests = [];
+    const vaultClient = { rpc: async (name, args) => {
+      if (name === 'get_account_key') return { data: record, error: null };
+      requests.push(args);
+      if (args.p_old_wrapped_key !== record.wrapped_key) return { data: null, error: { message: 'KEY_CHANGED_ELSEWHERE' } };
+      record = { salt: args.p_salt, iterations: args.p_iterations, wrapped_key: args.p_wrapped_key };
+      return { data: record, error: null };
+    } };
+    await lib.changePassphrase(vaultClient, passphrase, nextPassphrase, owner, lib.MIN_KDF_ITERATIONS);
+    assert.deepEqual(Object.keys(requests[0]).sort(), ['p_expected_owner', 'p_iterations', 'p_old_wrapped_key', 'p_salt', 'p_wrapped_key']);
+    assert.equal(requests[0].p_old_wrapped_key, wrapped.wrapped_key);
+    assert.ok(!JSON.stringify(requests).includes(nextPassphrase) && !JSON.stringify(requests).includes(passphrase));
+    await lib.openAccountKey(nextPassphrase, owner, record);
+    await fails(lib.changePassphrase(vaultClient, passphrase, '또 다른 가상 문구 synthetic', owner, lib.MIN_KDF_ITERATIONS), 'WRONG_PASSPHRASE');
+    assert.equal(requests.length, 1);
+    // Another device changed it between this device's read and its swap.
+    const racing = { rpc: async (name, args) => name === 'get_account_key' ? { data: wrapped, error: null } : vaultClient.rpc(name, args) };
+    await assert.rejects(lib.changePassphrase(racing, passphrase, '또 다른 가상 문구 synthetic', owner, lib.MIN_KDF_ITERATIONS), error => error.message === 'KEY_CHANGED_ELSEWHERE');
+    await lib.openAccountKey(nextPassphrase, owner, record);
+    assert.match(lib.describeVaultError(new Error('KEY_CHANGED_ELSEWHERE')), /다른 기기/);
+    assert.match(lib.describeVaultError(new Error('PASSPHRASE_UNCHANGED')), /같습니다/);
+  }
+
   // Text items: the body survives exactly and every envelope is bound to its item and role.
   const request = '10000000-0000-4000-8000-000000000001';
   const body = '\n  한글 😀\n\n\tnpm run dev\n';
@@ -131,6 +180,15 @@ try {
     calls.push({ name, args });
     return { data: { items: rows.map(row => args.p_with_body ? row : { ...row, enc_body: null }), next_cursor: null, revision }, error: null };
   } };
+  // An item's lifetime reaches the server with its request and comes back on the row.
+  const sentArgs = [];
+  const sender = { rpc: async (name, args) => { sentArgs.push(args); return { data: { id: 'sent', state: 'ready', revision: 1 }, error: null }; } };
+  await lib.sendText(sender, request, sealed, owner, 3600);
+  await lib.sendText(sender, request, sealed, owner);
+  assert.equal(sentArgs[0].p_expires_in_seconds, 3600);
+  assert.ok(!('p_expires_in_seconds' in sentArgs[1]));
+  const timed = await lib.listItems({ rpc: async () => ({ data: { items: [{ ...rows[0], expires_at: '2026-12-11T00:10:00Z' }, rows[1]], next_cursor: null, revision: 1 }, error: null }) }, key, owner);
+  assert.deepEqual(timed.items.map(row => row.expires_at), ['2026-12-11T00:10:00Z', null]);
   const load = lib.createInboxLoader(listClient, key, owner);
   const page = await load('', null);
   assert.deepEqual(page.items.map(row => row.title), ['첫 번째 가상 메모', 'second line', '세 번째', '']);

@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { MIN_PASSPHRASE_LENGTH, type WrappedAccountKey } from '../../../../packages/shared/src/inbox/crypto';
 import { describeVaultError, fetchAccountKey, setUpAccountKey, unlockAccountKey } from '../../../../packages/shared/src/inbox/vault';
 import { loadRememberedKey, rememberKey } from './keyStore';
+import { PassphraseChange } from './PassphraseChange';
 
 // Holds the inbox behind the encryption passphrase. The passphrase never leaves
 // this component and is not sent to the server in any form.
@@ -36,7 +37,7 @@ export function Vault({ client, ownerId, children }: { client: SupabaseClient; o
     return () => { current = false; mounted.current = false; };
   }, [client, ownerId, attempt]);
 
-  if (key) return <>{children(key)}</>;
+  if (key) return <>{children(key)}<PassphraseChange client={client} ownerId={ownerId} /></>;
   if (failed) return <section className="panel vault-panel">
     <p role="alert" className="error">{error}</p>
     <button type="button" onClick={() => { setFailed(false); setError(''); setAttempt(attempt + 1); }}>다시 시도</button>
@@ -73,7 +74,7 @@ export function Vault({ client, ownerId, children }: { client: SupabaseClient; o
     <p className="eyebrow">종단간 암호화</p>
     <h1>{creating ? '암호화 문구 만들기' : '인박스 잠금 해제'}</h1>
     <p className="description">{creating
-      ? '보내는 글과 파일은 이 문구로 이 기기에서 암호화됩니다. 서버는 문구도 내용도 알 수 없습니다. 문구를 잊으면 저장한 항목을 복구할 수 없습니다.'
+      ? '보내는 글과 파일은 이 문구로 이 기기에서 암호화됩니다. 서버는 문구도 내용도 알 수 없습니다. 로그인 비밀번호와 반드시 다른 문구를 쓰세요. 같으면 암호화가 의미를 잃습니다. 문구를 잊으면 저장한 항목을 복구할 수 없습니다.'
       : '다른 기기에서 정한 암호화 문구를 입력하세요. 문구는 서버로 전송되지 않습니다.'}</p>
     <form onSubmit={submit}>
       <label htmlFor="passphrase">암호화 문구</label>

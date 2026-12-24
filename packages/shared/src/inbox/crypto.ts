@@ -104,7 +104,8 @@ export async function createAccountKey(passphrase: string, ownerId: string, iter
   }
 }
 
-export async function openAccountKey(passphrase: string, ownerId: string, wrapped: WrappedAccountKey): Promise<CryptoKey> {
+// Opens the stored record to the raw key bytes. Callers must zero them when done.
+async function unwrapAccountKey(passphrase: string, ownerId: string, wrapped: WrappedAccountKey): Promise<Uint8Array<ArrayBuffer>> {
   if (!wrapped || typeof wrapped.salt !== 'string' || typeof wrapped.wrapped_key !== 'string'
       || !Number.isInteger(wrapped.iterations) || wrapped.iterations < MIN_KDF_ITERATIONS || wrapped.iterations > MAX_KDF_ITERATIONS) {
     throw new Error('INVALID_ACCOUNT_KEY');
@@ -123,9 +124,35 @@ export async function openAccountKey(passphrase: string, ownerId: string, wrappe
   } catch {
     throw new Error('WRONG_PASSPHRASE');
   }
+  if (raw.length !== 32) {
+    raw.fill(0);
+    throw new Error('INVALID_ACCOUNT_KEY');
+  }
+  return raw;
+}
+
+export async function openAccountKey(passphrase: string, ownerId: string, wrapped: WrappedAccountKey): Promise<CryptoKey> {
+  const raw = await unwrapAccountKey(passphrase, ownerId, wrapped);
   try {
-    if (raw.length !== 32) throw new Error('INVALID_ACCOUNT_KEY');
     return await importAccountKey(raw);
+  } finally {
+    raw.fill(0);
+  }
+}
+
+// Changes the passphrase without changing the account key: the same key is wrapped
+// again under the new passphrase and a fresh salt. Existing items stay readable.
+// The key bytes exist only inside this function and are never handed to the caller.
+export async function rewrapAccountKey(currentPassphrase: string, newPassphrase: string, ownerId: string,
+  wrapped: WrappedAccountKey, iterations = KDF_ITERATIONS): Promise<WrappedAccountKey> {
+  if (newPassphrase.normalize('NFKC').length < MIN_PASSPHRASE_LENGTH) throw new Error('PASSPHRASE_TOO_SHORT');
+  if (newPassphrase.normalize('NFKC') === currentPassphrase.normalize('NFKC')) throw new Error('PASSPHRASE_UNCHANGED');
+  if (!Number.isInteger(iterations) || iterations < MIN_KDF_ITERATIONS || iterations > MAX_KDF_ITERATIONS) throw new Error('INVALID_ACCOUNT_KEY');
+  const raw = await unwrapAccountKey(currentPassphrase, ownerId, wrapped);
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const sealed = await sealBytes(await wrappingKey(newPassphrase, salt, iterations), raw, `dtsync:v${VERSION}:${ownerId}:account-key`);
+    return { salt: toBase64(salt), iterations, wrapped_key: toBase64(sealed) };
   } finally {
     raw.fill(0);
   }

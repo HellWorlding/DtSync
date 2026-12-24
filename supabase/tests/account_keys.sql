@@ -103,9 +103,84 @@ begin
   perform set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000001', true);
   if public.get_account_key() is distinct from first then raise exception 'another account changed the key'; end if;
 end $$;
+
+-- Changing the passphrase swaps the wrapped record, and only against the record the device read.
+do $$
+declare
+  original jsonb := public.get_account_key();
+  old_wrapped text := original->>'wrapped_key';
+  new_salt text := repeat('D', 22) || '==';
+  new_wrapped text := repeat('D', 84);
+  swapped jsonb;
+begin
+  begin
+    perform public.replace_account_key(old_wrapped, new_salt, 600000, new_wrapped, '90000000-0000-4000-8000-000000000002');
+    raise exception 'account change accepted on replace';
+  exception when invalid_authorization_specification then if sqlerrm <> 'ACCOUNT_CHANGED' then raise; end if; end;
+  begin
+    perform public.replace_account_key(old_wrapped, new_salt, 99999, new_wrapped, auth.uid());
+    raise exception 'weak iteration count accepted on replace';
+  exception when invalid_parameter_value then if sqlerrm <> 'INVALID_ACCOUNT_KEY' then raise; end if; end;
+  begin
+    perform public.replace_account_key(old_wrapped, 'short', 600000, new_wrapped, auth.uid());
+    raise exception 'short salt accepted on replace';
+  exception when invalid_parameter_value then if sqlerrm <> 'INVALID_ACCOUNT_KEY' then raise; end if; end;
+  begin
+    perform public.replace_account_key(old_wrapped, new_salt, 600000, repeat('!', 84), auth.uid());
+    raise exception 'non-base64 wrapped key accepted on replace';
+  exception when invalid_parameter_value then if sqlerrm <> 'INVALID_ACCOUNT_KEY' then raise; end if; end;
+  begin
+    perform public.replace_account_key(old_wrapped, new_salt, 600000, null, auth.uid());
+    raise exception 'missing wrapped key accepted on replace';
+  exception when invalid_parameter_value then if sqlerrm <> 'INVALID_ACCOUNT_KEY' then raise; end if; end;
+  begin
+    perform public.replace_account_key(null, new_salt, 600000, new_wrapped, auth.uid());
+    raise exception 'missing old value accepted on replace';
+  exception when invalid_parameter_value then if sqlerrm <> 'INVALID_ACCOUNT_KEY' then raise; end if; end;
+  -- A device that read an older record must not overwrite the current one.
+  begin
+    perform public.replace_account_key(repeat('Z', 84), new_salt, 600000, new_wrapped, auth.uid());
+    raise exception 'stale record accepted on replace';
+  exception when raise_exception then if sqlerrm <> 'KEY_CHANGED_ELSEWHERE' then raise; end if; end;
+  if public.get_account_key() is distinct from original then raise exception 'rejected replace changed the key'; end if;
+
+  swapped := public.replace_account_key(old_wrapped, new_salt, 650000, new_wrapped, auth.uid());
+  if swapped is distinct from jsonb_build_object('salt', new_salt, 'iterations', 650000, 'wrapped_key', new_wrapped) then
+    raise exception 'replace returned something else: %', swapped;
+  end if;
+  if public.get_account_key() is distinct from swapped then raise exception 'read differs after replace'; end if;
+  -- The value just replaced is now stale, as it would be for a second device mid-change.
+  begin
+    perform public.replace_account_key(old_wrapped, repeat('E', 22) || '==', 600000, repeat('E', 84), auth.uid());
+    raise exception 'second change against the old record accepted';
+  exception when raise_exception then if sqlerrm <> 'KEY_CHANGED_ELSEWHERE' then raise; end if; end;
+  if public.get_account_key() is distinct from swapped then raise exception 'losing change altered the key'; end if;
+
+  -- Another account can replace only its own record, even knowing this account's stored value.
+  perform set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000002', true);
+  begin
+    perform public.replace_account_key(new_wrapped, repeat('F', 22) || '==', 600000, repeat('F', 84), auth.uid());
+    raise exception 'replace with another account''s stored value accepted';
+  exception when raise_exception then if sqlerrm <> 'KEY_CHANGED_ELSEWHERE' then raise; end if; end;
+  if public.get_account_key()->>'wrapped_key' <> repeat('C', 84) then raise exception 'second account''s key changed'; end if;
+  perform set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000001', true);
+  if public.get_account_key() is distinct from swapped then raise exception 'another account replaced the key'; end if;
+
+  -- An account without a record has nothing to replace.
+  perform set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000003', true);
+  begin
+    perform public.replace_account_key(new_wrapped, new_salt, 600000, repeat('G', 84), auth.uid());
+    raise exception 'replace without a record accepted';
+  exception when no_data_found then if sqlerrm <> 'NOT_FOUND' then raise; end if; end;
+  perform set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000001', true);
+end $$;
 reset role;
 do $$
 begin
+  if (select updated_at from public.account_keys where owner_id = '90000000-0000-4000-8000-000000000001') is null
+     or (select updated_at from public.account_keys where owner_id = '90000000-0000-4000-8000-000000000002') is not null then
+    raise exception 'updated_at does not mark exactly the replaced record';
+  end if;
   if (select count(*) from public.account_keys
       where owner_id in ('90000000-0000-4000-8000-000000000001', '90000000-0000-4000-8000-000000000002')) <> 2 then
     raise exception 'expected exactly one key row per account';
@@ -124,6 +199,10 @@ begin
   begin
     perform public.init_account_key(repeat('A', 22) || '==', 600000, repeat('A', 84), null);
     raise exception 'anonymous setup was allowed';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.replace_account_key(repeat('A', 84), repeat('A', 22) || '==', 600000, repeat('B', 84), null);
+    raise exception 'anonymous replace was allowed';
   exception when insufficient_privilege then null; end;
 end $$;
 reset role;

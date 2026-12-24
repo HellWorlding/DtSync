@@ -35,10 +35,18 @@ Deno.serve(async (request: Request) => {
     method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
   });
   try {
-    const claimed = await rpc('claim_file_cleanup', { p_limit: 5 });
+    // Items whose lifetime has run out are erased first, so their files join this
+    // same run's cleanup queue. A failure here is reported but does not stop cleanup.
+    let failures = 0;
+    try {
+      const expired = await rpc('expire_items', { p_limit: 200 });
+      if (!expired.ok) failures++;
+    } catch {
+      failures++;
+    }
+    const claimed = await rpc('claim_file_cleanup', { p_limit: 50 });
     if (!claimed.ok) return new Response(null, { status: 503 });
     const tasks: Array<{ object_key: string; claim_id: string }> = await claimed.json();
-    let failures = 0;
     for (const task of tasks) {
       let success = false;
       try {

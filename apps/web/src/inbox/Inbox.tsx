@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { deleteItem, describeError, getText, sealTextItem, sendText, type SealedText } from '../../../../packages/shared/src/inbox/text';
+import { deleteItem, describeError, getText, sealTextItem, sendText, type ItemLifetime, type SealedText } from '../../../../packages/shared/src/inbox/text';
 import { describeFileError, downloadFile } from '../../../../packages/shared/src/inbox/files';
 import { FileComposer } from '../files/FileComposer';
 import { useInbox } from './useInbox';
@@ -8,6 +8,14 @@ import './inbox.css';
 
 const MAX_TEXT_BYTES = 128 * 1024;
 const SEARCH_DELAY_MS = 250;
+const LIFETIME_OPTIONS: Array<[ItemLifetime, string]> = [[null, '안 함'], [600, '10분 뒤'], [3600, '1시간 뒤'], [86400, '하루 뒤']];
+
+function describeExpiry(expiresAt: string): string {
+  const when = new Date(expiresAt);
+  const sameDay = when.toDateString() === new Date().toDateString();
+  const time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${sameDay ? time : `${when.toLocaleDateString()} ${time}`}에 자동 삭제`;
+}
 
 export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: SupabaseClient; cryptoKey: CryptoKey; sourceLabel: string | null; ownerId: string }) {
   const [body, setBody] = useState('');
@@ -16,13 +24,17 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Sup
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
   const [fallback, setFallback] = useState<{ id: string; body: string } | null>(null);
-  const request = useRef<{ id: string; body: string; sealed: SealedText | null } | null>(null);
+  const [lifetime, setLifetime] = useState<ItemLifetime>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const request = useRef<{ id: string; body: string; lifetime: ItemLifetime; sealed: SealedText | null } | null>(null);
   const inFlight = useRef(false);
   const mounted = useRef(true);
   const pdfWindows = useRef(new Map<Window, { url?: string; timer?: number }>());
 
   const { state, live, refresh, loadMore, setQuery } = useInbox(client, ownerId, cryptoKey);
-  const items = state?.items ?? [];
+  // An item past its lifetime leaves the screen at once, even before the server erases it.
+  const items = (state?.items ?? []).filter(item => !item.expires_at || Date.parse(item.expires_at) > now);
+  const expiring = items.some(item => item.expires_at);
   const loading = state?.loading ?? true;
   const query = state?.query ?? '';
   const loadError = state?.error ? describeError(state.error) : '';
@@ -31,6 +43,12 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Sup
     const timer = window.setTimeout(() => void setQuery(search.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [search, setQuery]);
+
+  useEffect(() => {
+    if (!expiring) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [expiring]);
 
   useEffect(() => {
     mounted.current = true;
@@ -53,8 +71,9 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Sup
       setError('텍스트는 128 KiB까지 보낼 수 있습니다.');
       return;
     }
-    if (!request.current || request.current.body !== body) {
-      request.current = { id: crypto.randomUUID(), body, sealed: null };
+    // The lifetime is fixed when the request is created; a retry sends the same one.
+    if (!request.current || request.current.body !== body || request.current.lifetime !== lifetime) {
+      request.current = { id: crypto.randomUUID(), body, lifetime, sealed: null };
     }
     const current = request.current;
     inFlight.current = true;
@@ -64,7 +83,7 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Sup
     try {
       // A retry must send the same envelopes, so they are sealed once per request.
       current.sealed ??= await sealTextItem(cryptoKey, ownerId, current.id, current.body, sourceLabel);
-      await sendText(client, current.id, current.sealed, ownerId);
+      await sendText(client, current.id, current.sealed, ownerId, current.lifetime);
       if (!mounted.current) return;
       setBody('');
       request.current = null;
@@ -189,7 +208,15 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Sup
       <div><p className="eyebrow">내 인박스</p><h2>어디서든 이어서</h2></div>
       <button className="inbox-refresh" type="button" onClick={() => void refresh()} disabled={loading}>새로고침</button>
     </div>
-    <FileComposer client={client} cryptoKey={cryptoKey} sourceLabel={sourceLabel} ownerId={ownerId} onSaved={refresh}><form className="inbox-composer" onSubmit={submit}>
+    <div className="inbox-expiry">
+      <label htmlFor="inbox-expiry">자동 삭제</label>
+      <select id="inbox-expiry" value={lifetime ?? ''} disabled={sending}
+        onChange={event => setLifetime(event.target.value ? Number(event.target.value) as ItemLifetime : null)}>
+        {LIFETIME_OPTIONS.map(([value, name]) => <option key={name} value={value ?? ''}>{name}</option>)}
+      </select>
+      <p className="hint">비밀번호나 환경 설정처럼 오래 두면 안 되는 내용에 씁니다. 다음에 보내는 글이나 파일 하나에 적용됩니다.</p>
+    </div>
+    <FileComposer client={client} cryptoKey={cryptoKey} sourceLabel={sourceLabel} ownerId={ownerId} lifetime={lifetime} onSaved={refresh}><form className="inbox-composer" onSubmit={submit}>
       <label htmlFor="inbox-text">텍스트 보내기</label>
       <textarea id="inbox-text" value={body} disabled={sending} placeholder="텍스트나 코드를 붙여넣으세요."
         onChange={event => { request.current = null; setBody(event.target.value); setNotice(''); }} />
@@ -225,6 +252,7 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Sup
           <button type="button" onClick={() => void remove(item.id)}>삭제</button>
         </div>}
         {item.kind === 'file' && item.size != null && <p className="hint">{item.size.toLocaleString()} bytes</p>}
+        {item.expires_at && <p className="hint item-expiry">{describeExpiry(item.expires_at)}</p>}
         {item.risky && <p className="hint">열면 프로그램이나 스크립트가 실행될 수 있는 형식입니다. 직접 보낸 파일이 맞는지 확인한 뒤 여세요.</p>}
         {fallback?.id === item.id && <div>
           <label htmlFor={`copy-${item.id}`}>직접 선택해서 복사해 주세요</label>

@@ -1,9 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { itemContext, openText, sealText } from './crypto';
 import { isRiskyFileName, safeFileName } from './names';
-import type { InboxCursor, InboxItemSummary, InboxPage, ItemMeta } from './types';
+import type { InboxCursor, InboxItemSummary, InboxPage, ItemLifetime, ItemMeta } from './types';
 
-export type { InboxCursor, InboxPage, ItemMeta } from './types';
+export type { InboxCursor, InboxPage, ItemLifetime, ItemMeta } from './types';
+export { ITEM_LIFETIMES } from './types';
 export type InboxItem = InboxItemSummary;
 
 export const INBOX_PAGE_SIZE = 30;
@@ -23,6 +24,7 @@ interface StoredRow {
   enc_body?: string | null;
   ready_at: string;
   stored_bytes: number | null;
+  expires_at?: string | null;
 }
 
 function head(text: string, count: number): string {
@@ -44,12 +46,14 @@ export async function sealTextItem(key: CryptoKey, ownerId: string, requestId: s
   };
 }
 
-export async function sendText(client: SupabaseClient, requestId: string, sealed: SealedText, ownerId: string) {
+// The lifetime belongs to the request: a retry must pass the same value.
+export async function sendText(client: SupabaseClient, requestId: string, sealed: SealedText, ownerId: string, lifetime: ItemLifetime = null) {
   const { data, error } = await client.rpc('send_text', {
     p_request_id: requestId,
     p_enc_meta: sealed.enc_meta,
     p_enc_body: sealed.enc_body,
     p_expected_owner: ownerId,
+    ...(lifetime ? { p_expires_in_seconds: lifetime } : {}),
   });
   if (error) throw error;
   if (!data || data.state !== 'ready') throw new Error('ITEM_DELETED');
@@ -62,7 +66,8 @@ export async function openMeta(key: CryptoKey, ownerId: string, requestId: strin
 }
 
 async function openRow(key: CryptoKey, ownerId: string, row: StoredRow): Promise<InboxItemSummary> {
-  const base = { id: row.id, kind: row.kind, request_id: row.request_id, ready_at: row.ready_at };
+  const base = { id: row.id, kind: row.kind, request_id: row.request_id, ready_at: row.ready_at,
+    expires_at: typeof row.expires_at === 'string' ? row.expires_at : null };
   try {
     const meta = await openMeta(key, ownerId, row.request_id, row.enc_meta);
     const title = row.kind === 'file' ? safeFileName(meta.name ?? meta.title) : meta.title;
@@ -150,6 +155,7 @@ export function describeError(error: unknown): string {
   if (message.includes('JWT') || message.includes('AUTH_REQUIRED') || message.includes('UNAUTHENTICATED') || message.includes('ACCOUNT_CHANGED')) return '로그인이 변경되었거나 만료되었습니다. 다시 확인해 주세요.';
   if (message.includes('ITEM_DELETED')) return '이미 삭제된 전송입니다. 내용을 수정한 뒤 다시 보내 주세요.';
   if (message.includes('QUOTA_EXCEEDED')) return '저장 한도에 도달했습니다. 필요 없는 항목을 지운 뒤 다시 보내 주세요.';
+  if (message.includes('INVALID_EXPIRY')) return '선택한 자동 삭제 시간을 쓸 수 없습니다. 다시 선택해 주세요.';
   if (message.includes('TOO_LARGE')) return '텍스트는 128 KiB까지 보낼 수 있습니다.';
   if (message.includes('DECRYPT_FAILED')) return '이 기기의 암호화 키로 열 수 없는 항목입니다.';
   return '요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.';

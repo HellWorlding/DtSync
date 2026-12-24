@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describeFileError } from '../../../../packages/shared/src/inbox/files';
+import type { ItemLifetime } from '../../../../packages/shared/src/inbox/types';
 import { createFileTransfer } from './upload';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
-export function FileComposer({ client, cryptoKey, sourceLabel, ownerId, onSaved, children }: {
+export function FileComposer({ client, cryptoKey, sourceLabel, ownerId, lifetime = null, onSaved, children }: {
   client: SupabaseClient;
   cryptoKey: CryptoKey;
   sourceLabel: string | null;
   ownerId: string;
+  lifetime?: ItemLifetime;
   onSaved: () => Promise<void>;
   children: ReactNode;
 }) {
@@ -21,6 +23,7 @@ export function FileComposer({ client, cryptoKey, sourceLabel, ownerId, onSaved,
   const mounted = useRef(true);
   const sending = useRef(false);
   const transfer = useRef<ReturnType<typeof createFileTransfer> | null>(null);
+  const transferLifetime = useRef<ItemLifetime>(null);
   const picker = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -68,9 +71,16 @@ export function FileComposer({ client, cryptoKey, sourceLabel, ownerId, onSaved,
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!file || sending.current) return;
+    // A reservation keeps the lifetime it was made with. Choosing another one
+    // before retrying starts a new reservation instead of changing the old one.
+    if (transfer.current && transferLifetime.current !== lifetime) {
+      transfer.current.cancel();
+      transfer.current = null;
+    }
     if (!transfer.current) {
+      transferLifetime.current = lifetime;
       transfer.current = createFileTransfer(client, {
-        file, key: cryptoKey, sourceLabel, ownerId, requestId: crypto.randomUUID(),
+        file, key: cryptoKey, sourceLabel, ownerId, lifetime, requestId: crypto.randomUUID(),
         supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
         publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
         onProgress: (uploaded, total) => { if (mounted.current) setProgress(total ? Math.round(uploaded * 100 / total) : 0); },

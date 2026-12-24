@@ -173,3 +173,92 @@ test('다른 키로 암호화된 항목은 내용을 보이지 않고 삭제만 
   await expect(rows).toHaveCount(2);
   expect(deleted).toBe('item-foreign');
 });
+
+test('암호화 문구를 바꾸면 새 문구로만 열리고 두 문구 모두 서버로 가지 않는다', async ({ page }) => {
+  const NEXT = 'synthetic next phrase 4567';
+  const THIRD = 'synthetic third phrase 89';
+  const vault = await makeVault(user.id);
+  const elsewhere = await makeVault(user.id, 'synthetic other device 00');
+  let record: WrappedAccountKey = vault.wrapped;
+  let interfere = false;
+  const replaced: Array<Record<string, unknown>> = [];
+  const seen: string[] = [];
+  page.on('request', request => { seen.push(request.url() + '\n' + (request.postData() ?? '')); });
+  await mockAuth(page);
+  await page.route('**/rest/v1/rpc/**', route => route.fulfill({ json: emptyInbox }));
+  await mockAccountKey(page, () => record);
+  await page.route('**/rest/v1/rpc/replace_account_key', route => {
+    const body = route.request().postDataJSON();
+    replaced.push(body);
+    // As if another device finished its own change between this device's read and its swap.
+    if (interfere) record = elsewhere.wrapped;
+    if (body.p_old_wrapped_key !== record.wrapped_key) {
+      return route.fulfill({ status: 400, json: { code: 'P0001', message: 'KEY_CHANGED_ELSEWHERE' } });
+    }
+    record = { salt: body.p_salt, iterations: body.p_iterations, wrapped_key: body.p_wrapped_key };
+    return route.fulfill({ json: record });
+  });
+  const toggle = page.getByRole('button', { name: '암호화 문구 변경', exact: true });
+  const current = page.getByLabel('현재 문구', { exact: true });
+  const next = page.getByLabel('새 문구', { exact: true });
+  const confirm = page.getByLabel('새 문구 확인', { exact: true });
+  const apply = page.getByRole('button', { name: '문구 바꾸기', exact: true });
+
+  await signIn(page);
+  // Not offered before the inbox is unlocked, and not in the page until asked for.
+  await expect(toggle).toHaveCount(0);
+  await unlock(page);
+  await expect(composer(page)).toBeVisible();
+  await expect(current).toHaveCount(0);
+  await toggle.click();
+
+  // A wrong current passphrase changes nothing and sends nothing.
+  await current.fill('wrong synthetic phrase');
+  await next.fill(NEXT);
+  await confirm.fill(NEXT);
+  await apply.click();
+  await expect(page.getByRole('alert')).toContainText('맞지 않습니다');
+  expect(replaced).toHaveLength(0);
+
+  await current.fill(PASSPHRASE);
+  await confirm.fill(NEXT + ' typo');
+  await apply.click();
+  await expect(page.getByRole('alert')).toContainText('서로 다릅니다');
+  expect(replaced).toHaveLength(0);
+
+  await confirm.fill(NEXT);
+  await apply.click();
+  await expect(page.getByText('암호화 문구를 바꿨습니다.')).toBeVisible();
+  await expect(current).toHaveCount(0);
+  expect(replaced).toHaveLength(1);
+  expect(Object.keys(replaced[0]).sort()).toEqual(['p_expected_owner', 'p_iterations', 'p_old_wrapped_key', 'p_salt', 'p_wrapped_key']);
+  expect(replaced[0].p_old_wrapped_key).toBe(vault.wrapped.wrapped_key);
+  expect(replaced[0].p_expected_owner).toBe(user.id);
+  for (const secret of [PASSPHRASE, NEXT]) {
+    expect(seen.some(entry => entry.includes(secret) || entry.includes(encodeURIComponent(secret)))).toBe(false);
+  }
+  // What the server now holds opens with the new passphrase only.
+  await openVault(user.id, NEXT, record);
+  await expect(openVault(user.id, PASSPHRASE, record)).rejects.toThrow();
+  // The inbox stays open on this device: the key itself did not change.
+  await expect(composer(page)).toBeVisible();
+
+  await page.getByRole('button', { name: '로그아웃' }).click();
+  await expect(page.getByLabel('이메일')).toBeVisible();
+  await signIn(page);
+  await unlock(page);
+  await expect(page.getByRole('alert')).toContainText('맞지 않습니다');
+  await expect(composer(page)).toHaveCount(0);
+  await unlock(page, NEXT);
+  await expect(composer(page)).toBeVisible();
+
+  // Another device changing at the same moment wins; this one is told and nothing is overwritten.
+  await toggle.click();
+  await current.fill(NEXT);
+  await next.fill(THIRD);
+  await confirm.fill(THIRD);
+  interfere = true;
+  await apply.click();
+  await expect(page.getByRole('alert')).toContainText('다른 기기에서');
+  expect(record).toEqual(elsewhere.wrapped);
+});

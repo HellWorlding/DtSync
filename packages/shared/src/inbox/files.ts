@@ -4,7 +4,7 @@ import { safeFileName } from './names';
 import { openMeta } from './text';
 
 export { isRiskyFileName, safeFileName } from './names';
-import type { ItemMeta } from './types';
+import type { ItemLifetime, ItemMeta } from './types';
 
 export const FILE_BUCKET = 'inbox-files';
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -13,6 +13,7 @@ export function describeFileError(error: unknown): string {
   const message = typeof error === 'object' && error !== null && 'message' in error
     ? String(error.message) : '';
   if (message.includes('QUOTA_EXCEEDED')) return '저장 한도에 도달했습니다. 필요 없는 항목을 지운 뒤 다시 보내 주세요.';
+  if (message.includes('INVALID_EXPIRY')) return '선택한 자동 삭제 시간을 쓸 수 없습니다. 다시 선택해 주세요.';
   if (message.includes('TOO_LARGE') || message.includes('UPLOAD_HTTP_413')) return '파일은 20 MiB까지 보낼 수 있습니다.';
   if (message.includes('AUTH_REQUIRED') || message.includes('ACCOUNT_CHANGED') || message.includes('JWT') || message.includes('UPLOAD_HTTP_401') || message.includes('UPLOAD_HTTP_403')) return '로그인이 만료되었거나 권한이 없습니다. 다시 로그인해 주세요.';
   if (message.includes('UPLOAD_INCOMPLETE')) return '업로드가 끝나지 않았습니다. 다시 보내 주세요.';
@@ -51,12 +52,14 @@ export async function sealFile(key: CryptoKey, ownerId: string, requestId: strin
   };
 }
 
-export async function beginFile(client: SupabaseClient, requestId: string, sealed: SealedFile, ownerId: string): Promise<FileReservation> {
+// A file's lifetime starts when its upload is confirmed. A retry must pass the same value.
+export async function beginFile(client: SupabaseClient, requestId: string, sealed: SealedFile, ownerId: string, lifetime: ItemLifetime = null): Promise<FileReservation> {
   const { data, error } = await client.rpc('begin_file', {
     p_request_id: requestId,
     p_enc_meta: sealed.enc_meta,
     p_expected_bytes: sealed.blob.size,
     p_expected_owner: ownerId,
+    ...(lifetime ? { p_expires_in_seconds: lifetime } : {}),
   });
   if (error) throw error;
   if (!data || typeof data.id !== 'string' || typeof data.object_key !== 'string') throw new Error('INVALID_FILE_RESPONSE');

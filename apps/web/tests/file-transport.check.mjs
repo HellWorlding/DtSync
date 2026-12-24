@@ -93,10 +93,11 @@ try {
   const small = new File(['가상\ntext'], '가상.txt', { type: 'text/plain' });
   let storedSmall = false;
   let smallPosts = 0;
+  const smallReservations = [];
   const smallClient = {
     auth: session(owner),
-    rpc: async name => name === 'begin_file'
-      ? { data: { id: 'small', object_key: `${owner}/small`, state: 'pending' }, error: null }
+    rpc: async (name, args) => name === 'begin_file'
+      ? (smallReservations.push(args), { data: { id: 'small', object_key: `${owner}/small`, state: 'pending' }, error: null })
       : storedSmall ? { data: { id: 'small', state: 'ready', revision: 1 }, error: null }
         : { data: null, error: { message: 'UPLOAD_INCOMPLETE' } },
   };
@@ -105,11 +106,15 @@ try {
     assert.equal(init.body.size, small.size + ENVELOPE_OVERHEAD);
     smallPosts++; storedSmall = true; throw new Error('synthetic response loss');
   };
-  const smallTransfer = createFileTransfer(smallClient, { file: small, key, ownerId: owner, sourceLabel: null, requestId: '30000000-0000-4000-8000-000000000002',
+  const smallTransfer = createFileTransfer(smallClient, { file: small, key, ownerId: owner, sourceLabel: null, lifetime: 600, requestId: '30000000-0000-4000-8000-000000000002',
     supabaseUrl: 'http://127.0.0.1:56321', publishableKey: 'synthetic-public-key' });
   await assert.rejects(smallTransfer.send(), /synthetic response loss/);
   assert.equal((await smallTransfer.send()).state, 'ready');
   assert.equal(smallPosts, 1);
+  // The chosen lifetime travels with the reservation; without one the argument is absent.
+  assert.equal(smallReservations.length, 1);
+  assert.equal(smallReservations[0].p_expires_in_seconds, 600);
+  assert.ok(!('p_expires_in_seconds' in reserved));
 
   console.log('PASS: encrypted 20 MiB upload resumes after a lost response and decrypts to the original SHA-256; account switch rejected');
   console.log('PASS: lost small upload response recovers without reupload; only ciphertext and sealed metadata leave the device');

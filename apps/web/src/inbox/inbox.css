@@ -24,3 +24,14 @@ textarea:focus { outline: 2px solid #67977b; outline-offset: 1px; }
 .vault-panel h1 { font-size: 26px; }
 label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 label.check input { width: auto; min-height: 0; padding: 0; }
+/* Two classes so this wins over the generic panel spacing whichever stylesheet loads last. */
+.panel.passphrase-panel { margin-top: 24px; }
+.panel.passphrase-panel form { margin-top: 12px; }
+@media (min-width: 60rem) {
+  main:has(.account-panel) > .panel.passphrase-panel { grid-column: 1; grid-row: 4; margin: 1.5rem 0 0; }
+}
+.inbox-expiry { display: grid; gap: 6px; margin: 20px 0 0; }
+.inbox-expiry label { margin-top: 0; }
+.inbox-expiry select { width: 100%; min-height: 2.75rem; padding: 0.6rem 0.8rem; border: 1px solid var(--border, #d6ddd5); border-radius: 9px; background: var(--bg-cell, white); color: var(--label, inherit); font: inherit; }
+.inbox-expiry select:focus { outline: 2px solid #67977b; outline-offset: 1px; }
+.item-expiry { font-weight: 700; }

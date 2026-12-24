@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import * as Y from 'yjs';
 import { appendDocUpdate, compactDoc, fetchDocUpdates, openDoc, openLiveFrame, sealLiveFrame } from '../../../../packages/shared/src/inbox/docs';
+import { DEFAULT_ZOOM, ZOOM_STEPS, pageSize, stepZoom, toDocumentPoint } from './geometry';
 import { applyTextChange, createDocSession, shiftIndex, type DocSession, type DocSessionState, type Stroke } from './docSession';
 
 const POLL_MS = 5_000;
@@ -47,6 +48,10 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
   const [tool, setTool] = useState<Tool>('type');
   const [color, setColor] = useState<string>(COLORS[0][0]);
   const [inkVisible, setInkVisible] = useState(true);
+  // View settings of this device only; neither is shared with other devices.
+  const [viewOnly, setViewOnly] = useState(false);
+  const [zoom, setZoom] = useState<number>(DEFAULT_ZOOM);
+  const scale = useRef(1);
   const [draft, setDraft] = useState<Stroke | null>(null);
   const [remoteDrafts, setRemoteDrafts] = useState<Record<string, Stroke & { at: number }>>({});
   const [live, setLive] = useState(false);
@@ -76,10 +81,13 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
     const area = field.current;
     if (!area) return;
     // The field grows with its text so the pen layer can cover all of it.
+    // Measured without the previous size holding it open, and in unscaled pixels:
+    // the zoom transform does not affect scrollWidth or scrollHeight.
     area.style.height = 'auto';
     area.style.width = 'auto';
-    const width = Math.max(area.scrollWidth, surface.current?.clientWidth ?? 0);
-    const height = Math.max(area.scrollHeight, 480);
+    area.style.minWidth = '0';
+    const { width, height } = pageSize(area.scrollWidth, area.scrollHeight, surface.current?.clientWidth ?? 0, 480, scale.current);
+    area.style.minWidth = '';
     area.style.width = `${width}px`;
     area.style.height = `${height}px`;
     setSize(current => current.width === width && current.height === height ? current : { width, height });
@@ -130,7 +138,10 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
         .catch(() => undefined);
     };
     const receiveInk = (frame: InkFrame) => {
-      if (typeof frame?.id !== 'string' || !Array.isArray(frame.points) || frame.points.length > 16_000) return;
+      // Frames are decrypted with the document key, yet still treated as untrusted input.
+      if (typeof frame?.id !== 'string' || frame.id.length > 64 || !Array.isArray(frame.points) || frame.points.length > 16_000
+          || !Number.isInteger(frame.from) || frame.from < 0 || frame.from > 16_000 || frame.from % 2 !== 0
+          || (!frame.done && !/^#[0-9a-f]{6}$/i.test(String(frame.color)))) return;
       setRemoteDrafts(drafts => {
         if (frame.done) { const { [frame.id]: _finished, ...rest } = drafts; return rest; }
         const points = drafts[frame.id]?.points.slice() ?? [];
@@ -156,7 +167,10 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       fit();
     };
     const showStrokes = () => {
-      const all = current.strokes.toArray();
+      // Stored strokes are data from another device: only well-formed ones are drawn.
+      const all = current.strokes.toArray().filter(stroke => typeof stroke?.id === 'string' && /^#[0-9a-f]{6}$/i.test(String(stroke.color))
+        && Array.isArray(stroke.points) && stroke.points.length <= 16_000 && stroke.points.every(Number.isFinite)
+        && Number.isFinite(stroke.width) && stroke.width > 0 && stroke.width <= 20);
       setStrokes(all);
       // The finished stroke replaces the copy that was shown while it was being drawn.
       setRemoteDrafts(drafts => {
@@ -220,6 +234,17 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
     };
   }, [client, accountKey, ownerId, docId]);
 
+  useEffect(() => {
+    scale.current = zoom / 100;
+    fit();
+  }, [zoom]);
+
+  useEffect(() => {
+    const leave = (event: KeyboardEvent) => { if (event.key === 'Escape') setTool('type'); };
+    window.addEventListener('keydown', leave);
+    return () => window.removeEventListener('keydown', leave);
+  }, []);
+
   function typed() {
     const area = field.current;
     const current = session.current;
@@ -237,9 +262,8 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
   }
 
   function position(event: ReactPointerEvent): [number, number] {
-    const box = surface.current!.getBoundingClientRect();
-    return [Math.round((event.clientX - box.left + surface.current!.scrollLeft) * 10) / 10,
-      Math.round((event.clientY - box.top + surface.current!.scrollTop) * 10) / 10];
+    const area = surface.current!;
+    return toDocumentPoint(event.clientX, event.clientY, area.getBoundingClientRect(), area.scrollLeft, area.scrollTop, scale.current);
   }
 
   function erase(event: ReactPointerEvent) {
@@ -252,7 +276,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
   }
 
   function down(event: ReactPointerEvent<HTMLDivElement>) {
-    if (tool === 'type' || !inkVisible || state.status !== 'ready') return;
+    if (tool === 'type' || !inkVisible || viewOnly || state.status !== 'ready') return;
     if (event.pointerType === 'pen') pencilSeen.current = true;
     // Once a pencil has been used, a resting palm or finger must not draw.
     else if (event.pointerType === 'touch' && pencilSeen.current) return;
@@ -304,7 +328,9 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
     sendInk.current({ id: active.stroke.id, color: active.stroke.color, width: active.stroke.width, from: 0, points: [], done: true });
   }
 
-  const drawingMode = tool !== 'type' && inkVisible;
+  const drawingMode = tool !== 'type' && inkVisible && !viewOnly;
+  const penLocked = !inkVisible || viewOnly;
+  const factor = zoom / 100;
   return <section className="doc-editor">
     <div className="doc-toolbar">
       <button type="button" className="inbox-refresh" onClick={onClose}>목록으로</button>
@@ -312,18 +338,28 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       <span className="hint" role="status" data-live={live}>{state.status === 'loading' ? '불러오는 중…' : state.saving ? '저장 중…' : '저장됨'}{state.status === 'ready' && (live ? ' · 실시간' : ' · 실시간 연결 중')}</span>
     </div>
     <div className="doc-toolbar" role="toolbar" aria-label="편집 도구">
-      <button type="button" className="inbox-refresh" aria-pressed={tool === 'type'} onClick={() => setTool('type')}>글</button>
-      <button type="button" className="inbox-refresh" aria-pressed={tool === 'pen'} disabled={!inkVisible} onClick={() => setTool('pen')}>펜</button>
-      <button type="button" className="inbox-refresh" aria-pressed={tool === 'erase'} disabled={!inkVisible} onClick={() => setTool('erase')}>지우개</button>
+      <button type="button" className="inbox-refresh" aria-pressed={tool === 'type' || viewOnly} onClick={() => setTool('type')}>글</button>
+      <button type="button" className="inbox-refresh" aria-pressed={tool === 'pen' && !viewOnly} disabled={penLocked} onClick={() => setTool('pen')}>펜</button>
+      <button type="button" className="inbox-refresh" aria-pressed={tool === 'erase' && !viewOnly} disabled={penLocked} onClick={() => setTool('erase')}>지우개</button>
       {COLORS.map(([value, name]) => <button key={value} type="button" className="doc-color" aria-label={`펜 색 ${name}`} aria-pressed={color === value}
-        disabled={!inkVisible} style={{ background: value }} onClick={() => { setColor(value); setTool('pen'); }} />)}
+        disabled={penLocked} style={{ background: value }} onClick={() => { setColor(value); setTool('pen'); }} />)}
       <button type="button" className="inbox-refresh" aria-pressed={!inkVisible}
         onClick={() => { setInkVisible(!inkVisible); setTool('type'); }}>{inkVisible ? '펜 숨기기' : '펜 보이기'}</button>
     </div>
+    <div className="doc-toolbar" role="toolbar" aria-label="보기 설정">
+      <button type="button" className="inbox-refresh" aria-pressed={viewOnly}
+        onClick={() => { setViewOnly(!viewOnly); setTool('type'); }}>보기 전용</button>
+      <button type="button" className="inbox-refresh" disabled={zoom === ZOOM_STEPS[0]} onClick={() => setZoom(stepZoom(zoom, -1))}>축소</button>
+      <span className="doc-zoom" aria-label="확대 비율">{zoom}%</span>
+      <button type="button" className="inbox-refresh" disabled={zoom === ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => setZoom(stepZoom(zoom, 1))}>확대</button>
+    </div>
     {notice && <p className="error" role="alert">{notice}</p>}
     {state.error != null && <p className="error" role="alert">{describe(state.error)}</p>}
-    <div ref={surface} className="doc-surface" data-drawing={drawingMode} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-      <textarea ref={field} className="doc-text" aria-label="문서 내용" spellCheck={false} disabled={state.status !== 'ready'} readOnly={drawingMode}
+    <div ref={surface} className="doc-surface" data-drawing={drawingMode} data-view-only={viewOnly} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+      {/* The sizer gives the scroll area the scaled extent; the page inside is laid out unscaled and enlarged as a whole, so text and ink stay together. */}
+      <div className="doc-sizer" style={{ width: size.width * factor, height: size.height * factor }}>
+      <div className="doc-page" style={{ width: size.width || undefined, transform: factor === 1 ? undefined : `scale(${factor})` }}>
+      <textarea ref={field} className="doc-text" aria-label="문서 내용" spellCheck={false} disabled={state.status !== 'ready'} readOnly={drawingMode || viewOnly}
         placeholder="여기에 글을 쓰세요. 펜을 누르면 그 위에 필기할 수 있습니다." onInput={typed}
         onSelect={rememberCaret} onKeyUp={rememberCaret} onClick={rememberCaret} onFocus={rememberCaret}
         onCompositionStart={() => session.current?.hold(true)}
@@ -333,6 +369,8 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
         {Object.values(remoteDrafts).map(stroke => <path key={stroke.id} data-live d={pathOf(stroke.points)} stroke={stroke.color} strokeWidth={stroke.width} />)}
         {draft && <path d={pathOf(draft.points)} stroke={draft.color} strokeWidth={draft.width} />}
       </svg>}
+      </div>
+      </div>
     </div>
   </section>;
 }

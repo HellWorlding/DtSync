@@ -55,6 +55,15 @@ begin
      or loaded->'updates'->0->>'seq' <> '3' or loaded->'updates'->1->>'seq' <> '4' or (loaded->>'head_seq')::bigint <> 5 then
     raise exception 'compaction result is wrong: %', loaded;
   end if;
+  -- A snapshot below the newest one would only add stored bytes, so it is refused.
+  begin
+    perform public.compact_doc(doc, 2, repeat('S', 40));
+    raise exception 'compaction below the newest snapshot accepted';
+  exception when invalid_parameter_value then if sqlerrm <> 'INVALID_SEQUENCE' then raise; end if; end;
+  perform public.compact_doc(doc, 3, repeat('T', 40));
+  if (select count(*) from jsonb_array_elements(public.get_doc_updates(doc)->'updates') as u(row) where u.row->>'kind' = 'snapshot') <> 1 then
+    raise exception 'more than one snapshot stored';
+  end if;
   -- A device that had read up to 2 now receives the snapshot instead of change 3.
   if public.get_doc_updates(doc, 2)->'updates'->0->>'kind' <> 'snapshot' then raise exception 'late reader misses the snapshot'; end if;
   if (public.append_doc_update(doc, repeat('A', 40))->>'seq')::bigint <> 6 then raise exception 'sequence broke after compaction'; end if;

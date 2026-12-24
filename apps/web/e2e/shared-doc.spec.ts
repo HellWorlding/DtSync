@@ -160,3 +160,62 @@ test('두 기기가 한 문서에 동시에 글을 쓰고 펜으로 필기한다
   const remaining = await (await fetch(`${api}/rest/v1/docs?select=state,enc_key,enc_meta&owner_id=eq.${user.id}`, { headers: adminHeaders })).json();
   expect(remaining).toEqual([{ state: 'deleted', enc_key: null, enc_meta: null }]);
 });
+
+test('보기 전용과 확대는 그 기기의 보기 설정일 뿐 문서 내용은 그대로다', async ({ browser }) => {
+  const user = await createUser();
+  const editor = await open(browser, user);
+  const viewer = await open(browser, user);
+  const title = `가상 보고 자료 ${randomUUID().slice(0, 8)}`;
+  await editor.getByLabel('새 문서 제목').fill(title);
+  await editor.getByRole('button', { name: '문서 만들기', exact: true }).click();
+  await expect(editor.getByLabel('문서 내용')).toBeEnabled();
+  await viewer.getByRole('button', { name: '문서 새로고침' }).click();
+  await viewer.locator('.doc-list li', { hasText: title }).getByRole('button', { name: '열기', exact: true }).click();
+  await expect(viewer.getByLabel('문서 내용')).toBeEnabled();
+
+  // View-only: this device can no longer change anything, but keeps receiving.
+  await viewer.getByRole('button', { name: '보기 전용', exact: true }).click();
+  await expect(viewer.getByRole('button', { name: '보기 전용', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(viewer.getByLabel('문서 내용')).toHaveJSProperty('readOnly', true);
+  await expect(viewer.getByRole('button', { name: '펜', exact: true })).toBeDisabled();
+  await expect(viewer.getByRole('button', { name: '지우개', exact: true })).toBeDisabled();
+  await viewer.getByLabel('문서 내용').click();
+  await viewer.keyboard.type('무시되어야 하는 입력');
+  await editor.getByLabel('문서 내용').pressSequentially('발표자가 쓴 줄\n', { delay: 15 });
+  await expect(viewer.getByLabel('문서 내용')).toHaveValue('발표자가 쓴 줄\n', { timeout: 15_000 });
+  await draw(viewer, [60, 120], [200, 160]);
+  await editor.getByRole('button', { name: '펜', exact: true }).click();
+  await draw(editor, [60, 120], [200, 160]);
+  await expect(viewer.locator('.doc-ink')).toHaveAttribute('data-strokes', '1', { timeout: 15_000 });
+  await expect(editor.locator('.doc-ink')).toHaveAttribute('data-strokes', '1');
+
+  // Turning it off restores editing on that device.
+  await viewer.getByRole('button', { name: '보기 전용', exact: true }).click();
+  await expect(viewer.getByLabel('문서 내용')).toHaveJSProperty('readOnly', false);
+  await caretTo(viewer, 'end');
+  await viewer.getByLabel('문서 내용').pressSequentially('다시 편집', { delay: 15 });
+  await expect(editor.getByLabel('문서 내용')).toHaveValue('발표자가 쓴 줄\n다시 편집', { timeout: 15_000 });
+
+  // Zoom: a stroke drawn at 150% is stored in unscaled page pixels.
+  await editor.getByRole('button', { name: '확대', exact: true }).click();
+  await editor.getByRole('button', { name: '확대', exact: true }).click();
+  await expect(editor.getByLabel('확대 비율')).toHaveText('150%');
+  await expect(viewer.getByLabel('확대 비율')).toHaveText('100%');
+  await editor.getByRole('button', { name: '펜 색 파랑' }).click();
+  await draw(editor, [150, 300], [300, 360]);
+  const zoomed = viewer.locator('.doc-ink path[stroke="#1f6fb2"]');
+  await expect(zoomed).toHaveCount(1, { timeout: 15_000 });
+  const first = /^M(-?[\d.]+) (-?[\d.]+)/.exec((await zoomed.getAttribute('d')) ?? '');
+  expect(first).not.toBeNull();
+  expect(Math.abs(Number(first![1]) - 150 / 1.5)).toBeLessThan(4);
+  expect(Math.abs(Number(first![2]) - 300 / 1.5)).toBeLessThan(4);
+
+  // A stroke drawn at 100% shows on the zoomed device too, and Escape leaves the pen.
+  await viewer.getByRole('button', { name: '펜', exact: true }).click();
+  await draw(viewer, [80, 220], [220, 240]);
+  await expect(editor.locator('.doc-ink')).toHaveAttribute('data-strokes', '3', { timeout: 15_000 });
+  await viewer.keyboard.press('Escape');
+  await expect(viewer.getByRole('button', { name: '글', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await editor.getByRole('button', { name: '축소', exact: true }).click();
+  await expect(editor.getByLabel('확대 비율')).toHaveText('125%');
+});

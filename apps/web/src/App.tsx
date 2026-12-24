@@ -75,6 +75,14 @@ function Account({ session }: { session: Session }) {
     if (signOutError) setError('로그아웃하지 못했습니다. 다시 시도해 주세요.');
   }
 
+  // For a lost device or a session left open elsewhere: every session of the account
+  // is revoked on the server, this one included.
+  async function signOutEverywhere() {
+    await forgetKeys();
+    const { error: signOutError } = await supabase!.auth.signOut({ scope: 'global' });
+    if (signOutError) setError('다른 기기의 연결을 끊지 못했습니다. 연결을 확인하고 다시 시도해 주세요.');
+  }
+
   return <><Vault client={supabase!} ownerId={session.user.id}>{cryptoKey => <>
     <nav className="view-switch" aria-label="화면 선택">
       <button type="button" className="inbox-refresh" aria-pressed={view === 'inbox'} onClick={() => setView('inbox')}>인박스</button>
@@ -97,6 +105,7 @@ function Account({ session }: { session: Session }) {
     </form>
     {error && <p role="alert" className="error">{error}</p>}
     <button className="secondary" type="button" onClick={signOut}>로그아웃</button>
+    <button className="secondary" type="button" onClick={signOutEverywhere}>모든 기기 연결 끊기</button>
   </section></>;
 }
 
@@ -108,7 +117,7 @@ export default function App() {
     if (!supabase) { setLoading(false); return; }
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
       // Covers expiry and sign-out from another tab, not only the button here.
-      if (event === 'SIGNED_OUT') void forgetKeys();
+      if (event === 'SIGNED_OUT' || !nextSession) void forgetKeys();
       setSession(nextSession);
       setLoading(false);
     });
