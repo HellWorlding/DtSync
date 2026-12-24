@@ -18,13 +18,23 @@ port = 56327
 
 [auth]
 enabled = true
-site_url = "http://localhost:5173"
+site_url = "http://localhost:58641"
 additional_redirect_urls = [
-  "http://localhost:5173/auth/callback",
-  "http://127.0.0.1:5173/auth/callback",
+  "http://localhost:58641/auth/callback",
+  "http://127.0.0.1:58641/auth/callback",
 ]
 enable_signup = false
 enable_anonymous_sign_ins = false
 
+# Both keys are set on purpose. CLI 3.6 accepts `enabled` but still derives the
+# email provider switch (GOTRUE_EXTERNAL_EMAIL_ENABLED) from the deprecated
+# `enable_signup`; with only `enabled`, every password sign-in is refused.
+# New accounts stay blocked by the project-wide enable_signup = false above.
 [auth.email]
-enable_signup = false
+enabled = true
+enable_signup = true
+
+# The scheduler authenticates with a dedicated trigger secret that the function
+# checks itself; it is not a project JWT.
+[functions.cleanup-storage]
+verify_jwt = false
