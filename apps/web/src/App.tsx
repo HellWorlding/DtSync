@@ -4,6 +4,7 @@ import { getDeviceName, setDeviceName, supabase } from './auth/session';
 import { forgetKeys } from './auth/keyStore';
 import { Vault } from './auth/Vault';
 import { Inbox } from './inbox/Inbox';
+import { DocsPanel } from './docs/DocsPanel';
 
 function SignIn() {
   const [email, setEmail] = useState('');
@@ -52,6 +53,7 @@ function Account({ session }: { session: Session }) {
   const [sourceLabel, setSourceLabel] = useState(() => getDeviceName(session.user.id));
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+  const [view, setView] = useState<'inbox' | 'docs'>('inbox');
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -73,8 +75,15 @@ function Account({ session }: { session: Session }) {
     if (signOutError) setError('로그아웃하지 못했습니다. 다시 시도해 주세요.');
   }
 
-  return <><Vault client={supabase!} ownerId={session.user.id}>{cryptoKey =>
-    <Inbox client={supabase!} cryptoKey={cryptoKey} sourceLabel={sourceLabel || null} ownerId={session.user.id} />}</Vault><section className="panel account-panel">
+  return <><Vault client={supabase!} ownerId={session.user.id}>{cryptoKey => <>
+    <nav className="view-switch" aria-label="화면 선택">
+      <button type="button" className="inbox-refresh" aria-pressed={view === 'inbox'} onClick={() => setView('inbox')}>인박스</button>
+      <button type="button" className="inbox-refresh" aria-pressed={view === 'docs'} onClick={() => setView('docs')}>문서</button>
+    </nav>
+    {view === 'inbox'
+      ? <Inbox client={supabase!} cryptoKey={cryptoKey} sourceLabel={sourceLabel || null} ownerId={session.user.id} />
+      : <DocsPanel client={supabase!} accountKey={cryptoKey} ownerId={session.user.id} />}
+  </>}</Vault><section className="panel account-panel">
     <p className="eyebrow">내 계정</p>
     <h1>연결되었습니다.</h1>
     <p className="description">{session.user.email}</p>

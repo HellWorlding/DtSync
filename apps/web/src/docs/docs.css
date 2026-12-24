@@ -1,0 +1,31 @@
+.doc-editor { max-width: 60rem; margin: 2rem auto 0; width: 100%; min-width: 0; }
+.doc-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.doc-toolbar button { margin: 0; }
+.doc-toolbar button[aria-pressed="true"] { background: #32644c; color: white; border-color: #32644c; }
+.doc-title { flex: 1; min-width: 8rem; overflow-wrap: anywhere; }
+.doc-color { width: 2.25rem; height: 2.25rem; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+.doc-color[aria-pressed="true"] { outline: 3px solid #67977b; outline-offset: 2px; }
+.doc-surface { position: relative; overflow: auto; border: 1px solid #d6ddd5; border-radius: 9px; background: white; min-height: 30rem; max-height: 75vh; }
+/* Without this the browser scrolls or selects instead of delivering pen movement. */
+.doc-surface[data-drawing="true"] { touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.doc-surface[data-drawing="true"] .doc-text { pointer-events: none; }
+/* Lines never wrap and have a fixed height, so a mark next to line 12 stays next to line 12 on every device. */
+.doc-text { display: block; min-width: 100%; min-height: 30rem; margin: 0; padding: 16px; border: 0; border-radius: 0; resize: none; overflow: hidden; background: transparent; color: #202722;
+  font: 15px/24px ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono CJK KR', monospace; white-space: pre; tab-size: 2; }
+.doc-text:focus { outline: none; }
+.doc-ink { position: absolute; left: 0; top: 0; pointer-events: none; }
+.doc-ink path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.doc-surface[data-drawing="true"] .doc-ink path { pointer-events: stroke; }
+.view-switch { display: flex; gap: 8px; max-width: 48rem; margin: 1.5rem auto 0; }
+.view-switch button { margin: 0; }
+.view-switch button[aria-pressed="true"] { background: #32644c; color: white; border-color: #32644c; }
+@media (prefers-color-scheme: dark) {
+  .doc-surface { background: #f7f8f5; }
+}
+/* Wide screens: account settings stay in the left column beside whichever view is open. */
+@media (min-width: 60rem) {
+  main:has(.account-panel) > .account-panel { grid-row: 2 / span 2; align-self: start; }
+  main:has(.account-panel) > .view-switch { grid-column: 2; grid-row: 2; margin: 3rem 0 0; max-width: none; }
+  main:has(.account-panel) > .inbox, main:has(.account-panel) > .doc-editor { grid-column: 2; grid-row: 3; margin: 1.25rem 0 0; }
+  main:has(.account-panel) > .vault-panel { grid-column: 2; grid-row: 2 / span 2; margin: 3rem 0 0; }
+}

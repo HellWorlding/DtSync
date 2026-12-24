@@ -73,3 +73,23 @@ DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언
 | 다른 사이트의 프레임에 끼우기 | 프레임 안에서는 앱이 뜨지 않는다. 호스팅은 `frame-ancestors 'none'` 헤더도 보내야 한다 |
 
 받은 PC에서 파일을 여는 일의 안전(백신, 매크로, 압축 해제)은 이 앱이 보장하지 않는다.
+
+## 함께 고치는 문서
+
+보내기 항목은 수정하지 않는다. 여러 기기가 동시에 고치는 내용은 별도의 문서로 둔다. 기기는 CRDT(Yjs)로 편집하고, 변경분을 암호화해 서버에 순서대로 쌓는다. 서버는 변경분을 읽거나 합치지 못하고 보관·전달만 한다. 글과 펜 획이 같은 통로를 쓴다.
+
+| 항목 | 규칙 |
+|---|---|
+| 문서 키 | 문서마다 무작위 256비트 키. 계정 키로 감싸 `docs.enc_key`에 둔다. 나중에 문서 단위로 다른 사람과 나눌 수 있게 하기 위한 분리다 |
+| 결합 문자열 | `dtsync:v1:{owner_id}:{doc_id}:{doc-key\|doc-meta\|doc-update}`. 다른 문서의 변경분을 끼워 넣으면 복호화가 실패하고, 기기는 그 문서의 불러오기를 멈춘다 |
+| `create_doc` | p_id, p_enc_key, p_enc_meta, p_expected_owner. ID는 기기가 정한다. 같은 값의 재시도는 성공, 다른 키나 다른 소유자는 `REQUEST_CONFLICT`. 계정당 500개 |
+| `append_doc_update` | p_id, p_enc_update → seq. 문서 행을 잠가 1씩 증가하는 순번을 준다. 변경분 하나는 256 KiB까지 |
+| `get_doc_updates` | p_id, p_after_seq → enc_key, enc_meta, head_seq, updates[]. 순번 오름차순 |
+| `compact_doc` | p_id, p_upto_seq, p_enc_snapshot. 그 순번까지의 변경분을 스냅샷 하나로 바꾼다. 이후 변경분은 남는다. 서버는 스냅샷을 검증할 수 없으므로 기기는 자신이 빠짐없이 적용한 순번까지만 압축한다. 스냅샷은 2 MiB까지 |
+| 크기 한도 | 문서의 저장된 변경분이 약 8 MiB를 넘으면 `COMPACTION_REQUIRED`로 거절한다 |
+| `rename_doc`, `delete_doc`, `list_docs` | 제목은 `enc_meta` 안에 있다. 삭제하면 키와 모든 변경분을 즉시 지운다 |
+| `doc_versions` | doc_id, owner_id, head_seq. Realtime에 게시하는 유일한 문서 데이터다 |
+
+문서 안의 구조는 기기끼리의 약속이며 서버는 모른다. Yjs 문서에 `body`(Y.Text, 글)와 `strokes`(Y.Array, 펜 획)가 있다. 획은 `{id, color, width, points}`이고 `points`는 문서 픽셀 좌표의 x, y를 이어 붙인 배열이다. 획은 그리기를 마칠 때 한 번에 추가하고, 지우개는 획 단위로 삭제한다. 굵기는 평균 필압에서 정한다.
+
+글은 줄바꿈하지 않는 고정 줄 높이로 표시해 필기 위치가 기기마다 같은 줄에 놓이게 한다. ‘펜 숨기기’는 그 기기의 보기 설정일 뿐 동기화하지 않는다. 한글 조합 중에는 받은 변경을 화면에 적용하지 않고 조합이 끝난 뒤 합친다. 기기는 `doc_versions`의 UPDATE를 구독하고, 구독이 끊기면 5초마다 조회한다.
