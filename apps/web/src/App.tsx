@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { getDeviceName, setDeviceName, supabase } from './auth/session';
+import { forgetKeys } from './auth/keyStore';
+import { Vault } from './auth/Vault';
 import { Inbox } from './inbox/Inbox';
 
 function SignIn() {
@@ -65,11 +67,14 @@ function Account({ session }: { session: Session }) {
   }
 
   async function signOut() {
+    // The remembered key must not outlive the session on this device.
+    await forgetKeys();
     const { error: signOutError } = await supabase!.auth.signOut({ scope: 'local' });
     if (signOutError) setError('로그아웃하지 못했습니다. 다시 시도해 주세요.');
   }
 
-  return <><section className="panel account-panel">
+  return <><Vault client={supabase!} ownerId={session.user.id}>{cryptoKey =>
+    <Inbox client={supabase!} cryptoKey={cryptoKey} sourceLabel={sourceLabel || null} ownerId={session.user.id} />}</Vault><section className="panel account-panel">
     <p className="eyebrow">내 계정</p>
     <h1>연결되었습니다.</h1>
     <p className="description">{session.user.email}</p>
@@ -83,7 +88,7 @@ function Account({ session }: { session: Session }) {
     </form>
     {error && <p role="alert" className="error">{error}</p>}
     <button className="secondary" type="button" onClick={signOut}>로그아웃</button>
-  </section><Inbox client={supabase!} sourceLabel={sourceLabel || null} /></>;
+  </section></>;
 }
 
 export default function App() {
@@ -92,7 +97,9 @@ export default function App() {
 
   useEffect(() => {
     if (!supabase) { setLoading(false); return; }
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      // Covers expiry and sign-out from another tab, not only the button here.
+      if (event === 'SIGNED_OUT') void forgetKeys();
       setSession(nextSession);
       setLoading(false);
     });

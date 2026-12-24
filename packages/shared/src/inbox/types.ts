@@ -3,29 +3,34 @@ export interface InboxCursor {
   id: string;
 }
 
+// Encrypted on the device as one small envelope so the list can be shown
+// without downloading every body.
+export interface ItemMeta {
+  title: string;
+  preview: string | null;
+  source_label: string | null;
+  name?: string;
+  media_type?: string | null;
+  size?: number;
+}
+
 export interface InboxItemSummary {
   id: string;
   kind: 'text' | 'file';
-  title: string | null;
+  request_id: string;
+  title: string;
   preview: string | null;
   source_label: string | null;
   ready_at: string;
-  stored_bytes: number | null;
+  size: number | null;
+  // True when this device's key cannot open the item.
+  unreadable: boolean;
 }
 
 export interface InboxPage {
   items: InboxItemSummary[];
   next_cursor: InboxCursor | null;
   revision: number;
-}
-
-export interface InboxItemDetail {
-  id: string;
-  kind: 'text' | 'file';
-  title: string | null;
-  body: string | null;
-  source_label: string | null;
-  ready_at: string;
 }
 
 export interface DeletedItem {
@@ -39,4 +44,5 @@ export type InboxErrorCode =
   | 'INVALID_CURSOR'
   | 'INVALID_LIMIT'
   | 'REQUEST_CONFLICT'
+  | 'DECRYPT_FAILED'
   | 'NETWORK_ERROR';

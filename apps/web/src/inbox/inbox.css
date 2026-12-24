@@ -6,6 +6,11 @@
 .inbox-heading h2 { font-size: 28px; letter-spacing: -.04em; margin: 8px 0; }
 .inbox-refresh, .item-actions button { color: #41644e; background: transparent; border: 1px solid #c7d2c9; padding: 8px 14px; margin: 0; }
 .inbox-composer { margin-top: 24px; }
+.file-composer { margin-top: 18px; padding: 16px; border: 1px dashed #a9b9ad; border-radius: 9px; }
+.file-composer label { margin-top: 0; }
+.file-composer button { margin-top: 4px; }
+.file-composer p { margin: 0; }
+.file-composer progress { width: 140px; }
 textarea { width: 100%; min-height: 140px; resize: vertical; padding: 14px; border: 1px solid #d6ddd5; border-radius: 9px; background: white; font: inherit; }
 textarea:focus { outline: 2px solid #67977b; outline-offset: 1px; }
 .inbox-list { list-style: none; padding: 0; display: grid; gap: 12px; }
@@ -13,3 +18,9 @@ textarea:focus { outline: 2px solid #67977b; outline-offset: 1px; }
 .item-meta { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 12px; color: #718078; font-size: 13px; }
 .item-preview { white-space: pre-wrap; color: #69736a; }
 .item-actions { display: flex; gap: 8px; margin-top: 16px; }
+.inbox-search { display: grid; gap: 6px; margin: 4px 0 14px; }
+.inbox-search label { margin-top: 0; }
+.vault-panel { margin-top: 48px; }
+.vault-panel h1 { font-size: 26px; }
+label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+label.check input { width: auto; min-height: 0; padding: 0; }
