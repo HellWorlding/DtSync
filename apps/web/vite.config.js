@@ -29,6 +29,7 @@ function contentSecurityPolicy() {
         // The decrypted PDF is opened from a blob URL in the browser's own viewer.
         "frame-src 'self' blob:",
         "object-src 'self' blob:",
+        "manifest-src 'self'",
         "base-uri 'none'",
         "form-action 'self'",
       ].join('; ');
