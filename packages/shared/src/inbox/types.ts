@@ -25,6 +25,8 @@ export interface InboxItemSummary {
   size: number | null;
   // True when this device's key cannot open the item.
   unreadable: boolean;
+  // True for file types that can run code when opened on the receiving computer.
+  risky: boolean;
 }
 
 export interface InboxPage {

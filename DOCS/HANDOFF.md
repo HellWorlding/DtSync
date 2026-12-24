@@ -8,6 +8,16 @@
 - **같은 계정의 공용 인박스로 한다.** 기기별 수신함이나 수신 기기 선택은 만들지 않는다. 현재 구현과 같다.
 - 우선 용도는 두 가지다. 개발 중 다른 PC로 원문·파일·이미지를 보내는 것, 프린트방 같은 공용 PC에서 PDF 등을 안전하게 열어 인쇄하는 것.
 
+## 2026-12-24 악의적 입력 방어 보강 (Claude Code)
+
+사용자가 압축 폭탄·인젝션·스크립트·파일 부수효과를 막으라고 요청했다. 점검 결과와 방어는 [계약](CONTRACTS.md)의 ‘악의적 입력에 대한 방어’ 절에 있다. 코드에는 HTML 삽입 경로, 외부 리소스, 동적 SQL, 파일 해석 코드가 없음을 검색으로 확인했다.
+
+추가한 것: `supabase/migrations/20261211001400_account_quota.sql`과 `supabase/tests/quota.sql`(계정 한도), `packages/shared/src/inbox/names.ts`(파일명 정리와 위험 확장자), 다운로드 Blob의 형식 고정, `apps/web/vite.config.js`의 CSP 메타 태그, `apps/web/src/main.tsx`의 프레임 거부.
+
+검증(사용자가 macOS에서 실행): `supabase db reset`으로 001~014 적용, `supabase test db` 7개 통과(`quota.sql` 포함), `DTSYNC_CHROME_PDF=1 npm test` 20개 통과, `npm run test:e2e` 3개 통과, `npm run check` 통과, `npm audit` 취약점 0건. CSP는 개발 서버에도 같은 정책이 들어가므로 이 테스트들이 CSP 아래에서 돈 것이다. PDF 테스트는 새 창이 blob 주소로 이동하고 다운로드가 없는 것까지만 본다. 뷰어 안에 내용이 실제로 그려지는지는 실기기에서 눈으로 확인해야 한다.
+
+이전 커밋: 브랜치 `mvp-e2ee`에 4개(5d74f5e~500db5d). 푸시하지 않았다. `apps/web/.env.example`은 에이전트가 읽을 수 없어 커밋에서 뺐다.
+
 ## 2026-12-24 종단간 암호화 구현 (Claude Code)
 
 계약은 [데이터·API 계약](CONTRACTS.md)의 ‘종단간 암호화’ 절이 기준이다.

@@ -77,11 +77,45 @@ try {
   const client = { auth: session(owner), rpc: async () => ({ data: item, error: null }), storage };
   const downloaded = await lib.downloadFile(client, key, 'file-1');
   assert.equal(downloaded.filename, '한글 보고서.pdf');
-  assert.equal(downloaded.blob.type, 'application/pdf');
+  // Never the stored type: a shown blob must not render as HTML or SVG in this origin.
+  assert.equal(downloaded.blob.type, 'application/octet-stream');
   assert.deepEqual(new Uint8Array(await downloaded.blob.arrayBuffer()), new Uint8Array(await file.arrayBuffer()));
   // A server that swaps in another item's bytes is detected.
   const swapped = { ...client, rpc: async () => ({ data: { ...item, request_id: request, enc_meta: sealed.enc_meta }, error: null }) };
   await fails(lib.downloadFile(swapped, key, 'file-1'), 'DECRYPT_FAILED');
+
+  // File names from another device are data: nothing in them may steer the save path,
+  // hide the real extension or break on the other operating system.
+  const names = [
+    ['../../etc/passwd', '_.._etc_passwd'],
+    ['..\\..\\Windows\\system32\\x.dll', '_.._Windows_system32_x.dll'],
+    ['invoice\u202Efdp.exe', 'invoicefdp.exe'],
+    ['a\u0000b\r\n.txt', 'ab.txt'],
+    ['.bashrc', 'bashrc'],
+    ['report.pdf. . ', 'report.pdf'],
+    ['CON', '_CON'],
+    ['nul.txt', '_nul.txt'],
+    ['a<b>:c|d?e*f".txt', 'a_b__c_d_e_f_.txt'],
+    ['', '이름 없는 파일'],
+    ['...', '이름 없는 파일'],
+    [undefined, '이름 없는 파일'],
+    ['한글 보고서.pdf'.normalize('NFD'), '한글 보고서.pdf'],
+  ];
+  for (const [input, expected] of names) assert.equal(lib.safeFileName(input), expected, JSON.stringify(input));
+  const long = lib.safeFileName('가'.repeat(400) + '.pdf');
+  assert.equal(Array.from(long).length, 200);
+  assert.ok(long.endsWith('.pdf'));
+  for (const risky of ['setup.EXE', 'page.html', 'drawing.svg', 'run.command', 'macro.docm', 'x.pdf.js']) assert.equal(lib.isRiskyFileName(risky), true, risky);
+  for (const plain of ['report.pdf', 'archive.zip', 'photo.png', 'notes.txt', 'html']) assert.equal(lib.isRiskyFileName(plain), false, plain);
+  const hostile = await lib.sealFile(key, owner, fileRequest, new File(['<script>alert(1)</script>'], '..\\evil\u202Egnp.html', { type: 'text/html' }), null);
+  const hostileItem = { id: 'h', kind: 'file', request_id: fileRequest, enc_meta: hostile.enc_meta, object_key: `${owner}/h` };
+  const hostileDownload = await lib.downloadFile({ auth: session(owner), rpc: async () => ({ data: hostileItem, error: null }),
+    storage: { from: () => ({ download: async () => ({ data: hostile.blob, error: null }) }) } }, key, 'h');
+  assert.equal(hostileDownload.filename, '_evilgnp.html');
+  assert.equal(hostileDownload.blob.type, 'application/octet-stream');
+  const listed = await lib.listItems({ rpc: async () => ({ data: { items: [{ ...hostileItem, ready_at: '2026-12-11T00:00:00Z', stored_bytes: 54 }], next_cursor: null, revision: 1 }, error: null }) }, key, owner);
+  assert.equal(listed.items[0].title, '_evilgnp.html');
+  assert.equal(listed.items[0].risky, true);
 
   // List and search run on decrypted data; the request carries no search text.
   const bodies = ['첫 번째 가상 메모', 'second line\nwith needle 100%_ inside', '세 번째'];
@@ -117,6 +151,7 @@ try {
 
   console.log('PASS: account key opens only with the right passphrase and account; Unicode forms agree');
   console.log('PASS: text and file envelopes round-trip, reject tampering and swapping, and fit the database limits');
+  console.log('PASS: hostile file names are neutralized, risky types are flagged and downloads never carry an active type');
   console.log('PASS: list and search work on decrypted data without sending the query');
 } finally {
   await rm(dir, { recursive: true, force: true });

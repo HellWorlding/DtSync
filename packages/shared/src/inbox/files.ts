@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { itemContext, openBytes, sealBytes, sealText } from './crypto';
+import { safeFileName } from './names';
 import { openMeta } from './text';
+
+export { isRiskyFileName, safeFileName } from './names';
 import type { ItemMeta } from './types';
 
 export const FILE_BUCKET = 'inbox-files';
@@ -9,6 +12,7 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export function describeFileError(error: unknown): string {
   const message = typeof error === 'object' && error !== null && 'message' in error
     ? String(error.message) : '';
+  if (message.includes('QUOTA_EXCEEDED')) return '저장 한도에 도달했습니다. 필요 없는 항목을 지운 뒤 다시 보내 주세요.';
   if (message.includes('TOO_LARGE') || message.includes('UPLOAD_HTTP_413')) return '파일은 20 MiB까지 보낼 수 있습니다.';
   if (message.includes('AUTH_REQUIRED') || message.includes('ACCOUNT_CHANGED') || message.includes('JWT') || message.includes('UPLOAD_HTTP_401') || message.includes('UPLOAD_HTTP_403')) return '로그인이 만료되었거나 권한이 없습니다. 다시 로그인해 주세요.';
   if (message.includes('UPLOAD_INCOMPLETE')) return '업로드가 끝나지 않았습니다. 다시 보내 주세요.';
@@ -84,5 +88,7 @@ export async function downloadFile(client: SupabaseClient, key: CryptoKey, id: s
   const current = await client.auth.getSession();
   if (current.error) throw current.error;
   if (current.data.session?.user.id !== owner) throw new Error('AUTH_REQUIRED');
-  return { blob: new Blob([bytes], { type: meta.media_type || 'application/octet-stream' }), filename: meta.name || meta.title };
+  // Always a generic type: if a browser shows the blob instead of saving it, an HTML or
+  // SVG file must not render inside this app's origin, where it could reach the session and key.
+  return { blob: new Blob([bytes], { type: 'application/octet-stream' }), filename: safeFileName(meta.name || meta.title) };
 }

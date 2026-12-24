@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { itemContext, openText, sealText } from './crypto';
+import { isRiskyFileName, safeFileName } from './names';
 import type { InboxCursor, InboxItemSummary, InboxPage, ItemMeta } from './types';
 
 export type { InboxCursor, InboxPage, ItemMeta } from './types';
@@ -64,13 +65,14 @@ async function openRow(key: CryptoKey, ownerId: string, row: StoredRow): Promise
   const base = { id: row.id, kind: row.kind, request_id: row.request_id, ready_at: row.ready_at };
   try {
     const meta = await openMeta(key, ownerId, row.request_id, row.enc_meta);
+    const title = row.kind === 'file' ? safeFileName(meta.name ?? meta.title) : meta.title;
     return {
-      ...base, title: meta.title, preview: typeof meta.preview === 'string' ? meta.preview : null,
+      ...base, title, risky: row.kind === 'file' && isRiskyFileName(title), preview: typeof meta.preview === 'string' ? meta.preview : null,
       source_label: typeof meta.source_label === 'string' ? meta.source_label : null,
       size: typeof meta.size === 'number' ? meta.size : null, unreadable: false,
     };
   } catch {
-    return { ...base, title: '', preview: null, source_label: null, size: null, unreadable: true };
+    return { ...base, title: '', preview: null, source_label: null, size: null, unreadable: true, risky: false };
   }
 }
 
@@ -147,6 +149,7 @@ export function describeError(error: unknown): string {
   if (message.includes('NOT_FOUND')) return '항목을 찾을 수 없습니다. 목록을 새로고침해 주세요.';
   if (message.includes('JWT') || message.includes('AUTH_REQUIRED') || message.includes('UNAUTHENTICATED') || message.includes('ACCOUNT_CHANGED')) return '로그인이 변경되었거나 만료되었습니다. 다시 확인해 주세요.';
   if (message.includes('ITEM_DELETED')) return '이미 삭제된 전송입니다. 내용을 수정한 뒤 다시 보내 주세요.';
+  if (message.includes('QUOTA_EXCEEDED')) return '저장 한도에 도달했습니다. 필요 없는 항목을 지운 뒤 다시 보내 주세요.';
   if (message.includes('TOO_LARGE')) return '텍스트는 128 KiB까지 보낼 수 있습니다.';
   if (message.includes('DECRYPT_FAILED')) return '이 기기의 암호화 키로 열 수 없는 항목입니다.';
   return '요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.';

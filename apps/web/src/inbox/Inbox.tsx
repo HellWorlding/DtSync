@@ -225,6 +225,7 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Sup
           <button type="button" onClick={() => void remove(item.id)}>삭제</button>
         </div>}
         {item.kind === 'file' && item.size != null && <p className="hint">{item.size.toLocaleString()} bytes</p>}
+        {item.risky && <p className="hint">열면 프로그램이나 스크립트가 실행될 수 있는 형식입니다. 직접 보낸 파일이 맞는지 확인한 뒤 여세요.</p>}
         {fallback?.id === item.id && <div>
           <label htmlFor={`copy-${item.id}`}>직접 선택해서 복사해 주세요</label>
           <textarea id={`copy-${item.id}`} readOnly value={fallback.body} onFocus={event => event.target.select()} />
