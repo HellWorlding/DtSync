@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type ReactNode } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from '../../../../packages/shared/src/inbox/backend';
 import { describeFileError } from '../../../../packages/shared/src/inbox/files';
 import type { ItemLifetime } from '../../../../packages/shared/src/inbox/types';
 import { createFileTransfer } from './upload';
@@ -7,7 +7,7 @@ import { createFileTransfer } from './upload';
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 export function FileComposer({ client, cryptoKey, sourceLabel, ownerId, lifetime = null, onSaved, children }: {
-  client: SupabaseClient;
+  client: Backend;
   cryptoKey: CryptoKey;
   sourceLabel: string | null;
   ownerId: string;
@@ -81,8 +81,6 @@ export function FileComposer({ client, cryptoKey, sourceLabel, ownerId, lifetime
       transferLifetime.current = lifetime;
       transfer.current = createFileTransfer(client, {
         file, key: cryptoKey, sourceLabel, ownerId, lifetime, requestId: crypto.randomUUID(),
-        supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
-        publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
         onProgress: (uploaded, total) => { if (mounted.current) setProgress(total ? Math.round(uploaded * 100 / total) : 0); },
       });
     }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from '../../../../packages/shared/src/inbox/backend';
 import { createDoc, deleteDoc, listDocs, prepareDoc, type DocSummary, type NewDoc } from '../../../../packages/shared/src/inbox/docs';
 import { DocEditor } from './DocEditor';
 import './docs.css';
@@ -12,7 +12,7 @@ function describe(error: unknown): string {
 }
 
 // Documents that every device of the account can edit at the same time.
-export function DocsPanel({ client, accountKey, ownerId }: { client: SupabaseClient; accountKey: CryptoKey; ownerId: string }) {
+export function DocsPanel({ client, accountKey, ownerId }: { client: Backend; accountKey: CryptoKey; ownerId: string }) {
   const [docs, setDocs] = useState<DocSummary[] | null>(null);
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);

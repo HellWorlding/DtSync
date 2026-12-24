@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from '../../../../packages/shared/src/inbox/backend';
 import { createInboxLoader } from '../../../../packages/shared/src/inbox/text';
 import { createInboxStore, type InboxState, type InboxStore } from './inboxStore';
 
 const POLL_MS = 15_000;
 const WAKE_GAP_MS = 1_000;
-let subscriptions = 0;
 
 // Keeps the first page current: a revision signal, regained focus, a restored
 // connection and, while the socket is down, a visible-tab poll all re-read it.
-export function useInbox(client: SupabaseClient, ownerId: string, key: CryptoKey) {
+export function useInbox(client: Backend, ownerId: string, key: CryptoKey) {
   const [state, setState] = useState<InboxState | null>(null);
   const [live, setLive] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const store = useRef<InboxStore | null>(null);
@@ -40,13 +39,11 @@ export function useInbox(client: SupabaseClient, ownerId: string, key: CryptoKey
     const visibility = () => { schedule(); wake(); };
 
     void current.refresh();
-    // The client reuses a channel by topic, so a remount must not share the one being removed.
-    const channel = client.channel(`inbox-versions:${ownerId}:${++subscriptions}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'inbox_versions', filter: `owner_id=eq.${ownerId}` },
-        payload => { if (!closed) current.noteRevision(Number((payload.new as { revision?: unknown } | null)?.revision)); })
-      .subscribe(status => {
+    const signal = client.watch('inbox_versions', 'owner_id', ownerId,
+      row => { if (!closed) current.noteRevision(Number(row.revision)); },
+      isConnected => {
         if (closed) return;
-        connected = status === 'SUBSCRIBED';
+        connected = isConnected;
         setLive(connected ? 'live' : 'offline');
         schedule();
         // Anything saved between the first read and the subscription is picked up here.
@@ -65,7 +62,7 @@ export function useInbox(client: SupabaseClient, ownerId: string, key: CryptoKey
       window.removeEventListener('online', wake);
       current.dispose();
       store.current = null;
-      void client.removeChannel(channel);
+      signal.close();
     };
   }, [client, ownerId, key]);
 

@@ -120,11 +120,14 @@ try {
   assert.ok(lib.MAX_FILE_BYTES + lib.ENVELOPE_OVERHEAD <= 20971584);
   const widestName = await lib.sealFile(key, owner, fileRequest, new File(['x'], '😀'.repeat(255), { type: 'a'.repeat(255) }), '😀'.repeat(80));
   assert.ok(widestName.enc_meta.length <= 8192);
-  const storage = { from: () => ({ download: async () => ({ data: sealedFile.blob, error: null }) }) };
-  const session = id => ({ getSession: async () => ({ data: { session: { user: { id } } }, error: null }) });
+  // A stand-in for the infrastructure interface: only the members a download uses.
+  const session = id => async () => ({ userId: id, email: null });
+  const downloads = [];
   const item = { id: 'file-1', kind: 'file', request_id: fileRequest, enc_meta: sealedFile.enc_meta, object_key: `${owner}/file-1` };
-  const client = { auth: session(owner), rpc: async () => ({ data: item, error: null }), storage };
+  const client = { session: session(owner), rpc: async () => ({ data: item, error: null }),
+    download: async objectKey => { downloads.push(objectKey); return sealedFile.blob; } };
   const downloaded = await lib.downloadFile(client, key, 'file-1');
+  assert.deepEqual(downloads, [`${owner}/file-1`]);
   assert.equal(downloaded.filename, '한글 보고서.pdf');
   // Never the stored type: a shown blob must not render as HTML or SVG in this origin.
   assert.equal(downloaded.blob.type, 'application/octet-stream');
@@ -158,8 +161,8 @@ try {
   for (const plain of ['report.pdf', 'archive.zip', 'photo.png', 'notes.txt', 'html']) assert.equal(lib.isRiskyFileName(plain), false, plain);
   const hostile = await lib.sealFile(key, owner, fileRequest, new File(['<script>alert(1)</script>'], '..\\evil\u202Egnp.html', { type: 'text/html' }), null);
   const hostileItem = { id: 'h', kind: 'file', request_id: fileRequest, enc_meta: hostile.enc_meta, object_key: `${owner}/h` };
-  const hostileDownload = await lib.downloadFile({ auth: session(owner), rpc: async () => ({ data: hostileItem, error: null }),
-    storage: { from: () => ({ download: async () => ({ data: hostile.blob, error: null }) }) } }, key, 'h');
+  const hostileDownload = await lib.downloadFile({ session: session(owner), rpc: async () => ({ data: hostileItem, error: null }),
+    download: async () => hostile.blob }, key, 'h');
   assert.equal(hostileDownload.filename, '_evilgnp.html');
   assert.equal(hostileDownload.blob.type, 'application/octet-stream');
   const listed = await lib.listItems({ rpc: async () => ({ data: { items: [{ ...hostileItem, ready_at: '2026-12-11T00:00:00Z', stored_bytes: 54 }], next_cursor: null, revision: 1 }, error: null }) }, key, owner);

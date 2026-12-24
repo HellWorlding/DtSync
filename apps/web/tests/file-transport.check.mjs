@@ -15,11 +15,16 @@ try {
   await writeFile(entry, [
     `export * from '${root}/apps/web/src/files/upload';`,
     `export * from '${root}/packages/shared/src/inbox/files';`,
+    `export { createSupabaseBackend } from '${root}/apps/web/src/backend/supabase';`,
     `export { createAccountKey, MIN_KDF_ITERATIONS, ENVELOPE_OVERHEAD } from '${root}/packages/shared/src/inbox/crypto';`,
   ].join('\n'));
   const output = join(dir, 'bundle.mjs');
   await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile: output, logLevel: 'silent' });
-  const { createFileTransfer, downloadFile, createAccountKey, MIN_KDF_ITERATIONS, ENVELOPE_OVERHEAD } = await import(pathToFileURL(output));
+  const { createFileTransfer, downloadFile, createSupabaseBackend, createAccountKey, MIN_KDF_ITERATIONS, ENVELOPE_OVERHEAD } = await import(pathToFileURL(output));
+  // The real adapter around a minimal provider client, so its upload code is what runs here.
+  const config = { url: 'http://127.0.0.1:56321', publishableKey: 'synthetic-public-key' };
+  const viaAdapter = fake => createSupabaseBackend(fake, config);
+  const sentHeaders = [];
   const owner = '00000000-0000-4000-8000-000000000001';
   const { key } = await createAccountKey('synthetic passphrase', owner, MIN_KDF_ITERATIONS);
   const hash = value => createHash('sha256').update(value).digest('hex');
@@ -47,6 +52,7 @@ try {
     },
   };
   globalThis.fetch = async (url, init) => {
+    sentHeaders.push({ url: String(url), authorization: init.headers.Authorization, apikey: init.headers.apikey });
     if (init.method === 'POST') {
       assert.equal(init.headers['Upload-Length'], String(sealedSize));
       postCount++;
@@ -61,12 +67,19 @@ try {
     return new Response(null, { status: 204, headers: { 'Upload-Offset': String(offset) } });
   };
   const progress = [];
-  const transfer = createFileTransfer(client, { file: source, key, ownerId: owner, sourceLabel: 'test', requestId: '30000000-0000-4000-8000-000000000001',
-    supabaseUrl: 'http://127.0.0.1:56321', publishableKey: 'synthetic-public-key', onProgress: (a, b) => progress.push([a, b]) });
+  const transfer = createFileTransfer(viaAdapter(client), { file: source, key, ownerId: owner, sourceLabel: 'test', requestId: '30000000-0000-4000-8000-000000000001',
+    onProgress: (a, b) => progress.push([a, b]) });
   await assert.rejects(transfer.send(), /synthetic response loss/);
   assert.equal(offset, 6 * 1024 * 1024);
   assert.equal((await transfer.send()).revision, 1);
   assert.equal(postCount, 1);
+  // Every storage request carries the session's token and the configured key, and goes to the configured origin.
+  assert.ok(sentHeaders.length >= 5);
+  for (const sent of sentHeaders) {
+    assert.equal(sent.authorization, 'Bearer synthetic-token');
+    assert.equal(sent.apikey, config.publishableKey);
+    assert.ok(sent.url.startsWith(`${config.url}/storage/v1/upload/resumable`), sent.url);
+  }
   assert.equal(progress.at(-1)[0], sealedSize);
   assert.equal(reserved.p_expected_bytes, sealedSize);
   assert.deepEqual(Object.keys(reserved).sort(), ['p_enc_meta', 'p_expected_bytes', 'p_expected_owner', 'p_request_id']);
@@ -82,7 +95,7 @@ try {
       assert.equal(bucket, 'inbox-files'); assert.equal(path, `${owner}/item`); return { data: new Blob([remote]), error: null };
     } }) },
   };
-  const download = await downloadFile(reader, key, 'item');
+  const download = await downloadFile(viaAdapter(reader), key, 'item');
   assert.equal(download.filename, source.name);
   assert.equal(hash(new Uint8Array(await download.blob.arrayBuffer())), hash(plain));
   currentUser = '00000000-0000-4000-8000-000000000002';
@@ -102,12 +115,16 @@ try {
         : { data: null, error: { message: 'UPLOAD_INCOMPLETE' } },
   };
   globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), `${config.url}/storage/v1/object/inbox-files/${owner}/small`);
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers.Authorization, 'Bearer synthetic-token');
+    assert.equal(init.headers.apikey, config.publishableKey);
+    assert.equal(init.headers['x-upsert'], 'false');
     assert.equal(init.headers['Content-Type'], 'application/octet-stream');
     assert.equal(init.body.size, small.size + ENVELOPE_OVERHEAD);
     smallPosts++; storedSmall = true; throw new Error('synthetic response loss');
   };
-  const smallTransfer = createFileTransfer(smallClient, { file: small, key, ownerId: owner, sourceLabel: null, lifetime: 600, requestId: '30000000-0000-4000-8000-000000000002',
-    supabaseUrl: 'http://127.0.0.1:56321', publishableKey: 'synthetic-public-key' });
+  const smallTransfer = createFileTransfer(viaAdapter(smallClient), { file: small, key, ownerId: owner, sourceLabel: null, lifetime: 600, requestId: '30000000-0000-4000-8000-000000000002' });
   await assert.rejects(smallTransfer.send(), /synthetic response loss/);
   assert.equal((await smallTransfer.send()).state, 'ready');
   assert.equal(smallPosts, 1);

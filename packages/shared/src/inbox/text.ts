@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from './backend';
 import { itemContext, openText, sealText } from './crypto';
 import { isRiskyFileName, safeFileName } from './names';
 import type { InboxCursor, InboxItemSummary, InboxPage, ItemLifetime, ItemMeta } from './types';
@@ -47,7 +47,7 @@ export async function sealTextItem(key: CryptoKey, ownerId: string, requestId: s
 }
 
 // The lifetime belongs to the request: a retry must pass the same value.
-export async function sendText(client: SupabaseClient, requestId: string, sealed: SealedText, ownerId: string, lifetime: ItemLifetime = null) {
+export async function sendText(client: Backend, requestId: string, sealed: SealedText, ownerId: string, lifetime: ItemLifetime = null) {
   const { data, error } = await client.rpc('send_text', {
     p_request_id: requestId,
     p_enc_meta: sealed.enc_meta,
@@ -81,14 +81,14 @@ async function openRow(key: CryptoKey, ownerId: string, row: StoredRow): Promise
   }
 }
 
-async function fetchRows(client: SupabaseClient, cursor: InboxCursor | null, limit: number, withBody: boolean) {
+async function fetchRows(client: Backend, cursor: InboxCursor | null, limit: number, withBody: boolean) {
   const { data, error } = await client.rpc('list_items', { p_cursor: cursor, p_limit: limit, p_with_body: withBody });
   if (error) throw error;
   if (!data || !Array.isArray(data.items)) throw new Error('INVALID_LIST_RESPONSE');
   return data as { items: StoredRow[]; next_cursor: InboxCursor | null; revision: number };
 }
 
-export async function listItems(client: SupabaseClient, key: CryptoKey, ownerId: string, cursor: InboxCursor | null = null): Promise<InboxPage> {
+export async function listItems(client: Backend, key: CryptoKey, ownerId: string, cursor: InboxCursor | null = null): Promise<InboxPage> {
   const page = await fetchRows(client, cursor, INBOX_PAGE_SIZE, false);
   return { items: await Promise.all(page.items.map(row => openRow(key, ownerId, row))), next_cursor: page.next_cursor, revision: page.revision };
 }
@@ -96,7 +96,7 @@ export async function listItems(client: SupabaseClient, key: CryptoKey, ownerId:
 // The server cannot search ciphertext. A search reads the whole inbox once per
 // revision, decrypts it here and matches titles, file names and bodies locally.
 // Bodies the server withholds as too large are matched by title and preview only.
-export function createInboxLoader(client: SupabaseClient, key: CryptoKey, ownerId: string) {
+export function createInboxLoader(client: Backend, key: CryptoKey, ownerId: string) {
   let corpus: { revision: number; entries: Array<{ item: InboxItemSummary; text: string }> } | null = null;
 
   async function readAll(): Promise<NonNullable<typeof corpus>> {
@@ -135,14 +135,14 @@ export function createInboxLoader(client: SupabaseClient, key: CryptoKey, ownerI
   };
 }
 
-export async function getText(client: SupabaseClient, key: CryptoKey, ownerId: string, id: string): Promise<string> {
+export async function getText(client: Backend, key: CryptoKey, ownerId: string, id: string): Promise<string> {
   const { data, error } = await client.rpc('get_item', { p_id: id });
   if (error) throw error;
   if (!data || data.kind !== 'text' || typeof data.enc_body !== 'string' || typeof data.request_id !== 'string') throw new Error('NOT_FOUND');
   return openText(key, data.enc_body, itemContext(ownerId, data.request_id, 'body'));
 }
 
-export async function deleteItem(client: SupabaseClient, id: string): Promise<void> {
+export async function deleteItem(client: Backend, id: string): Promise<void> {
   const { error } = await client.rpc('delete_item', { p_id: id });
   if (error) throw error;
 }

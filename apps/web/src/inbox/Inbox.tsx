@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from '../../../../packages/shared/src/inbox/backend';
 import { deleteItem, describeError, getText, sealTextItem, sendText, type ItemLifetime, type SealedText } from '../../../../packages/shared/src/inbox/text';
 import { describeFileError, downloadFile } from '../../../../packages/shared/src/inbox/files';
 import { FileComposer } from '../files/FileComposer';
@@ -17,7 +17,7 @@ function describeExpiry(expiresAt: string): string {
   return `${sameDay ? time : `${when.toLocaleDateString()} ${time}`}에 자동 삭제`;
 }
 
-export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: SupabaseClient; cryptoKey: CryptoKey; sourceLabel: string | null; ownerId: string }) {
+export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Backend; cryptoKey: CryptoKey; sourceLabel: string | null; ownerId: string }) {
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');

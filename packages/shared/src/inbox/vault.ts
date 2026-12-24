@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from './backend';
 import { createAccountKey, openAccountKey, rewrapAccountKey, type WrappedAccountKey } from './crypto';
 
 function valid(data: unknown): data is WrappedAccountKey {
@@ -7,7 +7,7 @@ function valid(data: unknown): data is WrappedAccountKey {
 }
 
 // Null means no device of this account has chosen a passphrase yet.
-export async function fetchAccountKey(client: SupabaseClient): Promise<WrappedAccountKey | null> {
+export async function fetchAccountKey(client: Backend): Promise<WrappedAccountKey | null> {
   const { data, error } = await client.rpc('get_account_key');
   if (error) throw error;
   if (data === null) return null;
@@ -19,7 +19,7 @@ export async function unlockAccountKey(passphrase: string, ownerId: string, wrap
   return openAccountKey(passphrase, ownerId, wrapped);
 }
 
-export async function setUpAccountKey(client: SupabaseClient, passphrase: string, ownerId: string, iterations?: number): Promise<CryptoKey> {
+export async function setUpAccountKey(client: Backend, passphrase: string, ownerId: string, iterations?: number): Promise<CryptoKey> {
   const created = await createAccountKey(passphrase, ownerId, iterations);
   const { data, error } = await client.rpc('init_account_key', {
     p_salt: created.wrapped.salt,
@@ -37,7 +37,7 @@ export async function setUpAccountKey(client: SupabaseClient, passphrase: string
 // The account key stays the same; only the record that wraps it is replaced. The
 // server swaps it only if it still holds the record read here, so two devices
 // changing the passphrase at once cannot overwrite each other.
-export async function changePassphrase(client: SupabaseClient, currentPassphrase: string, newPassphrase: string, ownerId: string, iterations?: number): Promise<void> {
+export async function changePassphrase(client: Backend, currentPassphrase: string, newPassphrase: string, ownerId: string, iterations?: number): Promise<void> {
   const stored = await fetchAccountKey(client);
   if (!stored) throw new Error('INVALID_ACCOUNT_KEY');
   const next = await rewrapAccountKey(currentPassphrase, newPassphrase, ownerId, stored, iterations);

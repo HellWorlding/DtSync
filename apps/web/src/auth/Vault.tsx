@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from '../../../../packages/shared/src/inbox/backend';
 import { MIN_PASSPHRASE_LENGTH, type WrappedAccountKey } from '../../../../packages/shared/src/inbox/crypto';
 import { describeVaultError, fetchAccountKey, setUpAccountKey, unlockAccountKey } from '../../../../packages/shared/src/inbox/vault';
 import { loadRememberedKey, rememberKey } from './keyStore';
@@ -7,7 +7,7 @@ import { PassphraseChange } from './PassphraseChange';
 
 // Holds the inbox behind the encryption passphrase. The passphrase never leaves
 // this component and is not sent to the server in any form.
-export function Vault({ client, ownerId, children }: { client: SupabaseClient; ownerId: string; children: (key: CryptoKey) => ReactNode }) {
+export function Vault({ client, ownerId, children }: { client: Backend; ownerId: string; children: (key: CryptoKey) => ReactNode }) {
   const [key, setKey] = useState<CryptoKey | null>(null);
   const [wrapped, setWrapped] = useState<WrappedAccountKey | null | undefined>(undefined);
   const [passphrase, setPassphrase] = useState('');

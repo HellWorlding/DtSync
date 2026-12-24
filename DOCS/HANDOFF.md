@@ -8,6 +8,20 @@
 - **같은 계정의 공용 인박스로 한다.** 기기별 수신함이나 수신 기기 선택은 만들지 않는다. 현재 구현과 같다.
 - 우선 용도는 두 가지다. 개발 중 다른 PC로 원문·파일·이미지를 보내는 것, 프린트방 같은 공용 PC에서 PDF 등을 안전하게 열어 인쇄하는 것.
 
+## 2026-12-24 인프라 경계 (Claude Code, 브랜치 `post-mvp`)
+
+사용자 요청: 인프라를 갈아치울 수 있게 한다. 화면과 공용 모듈은 이제 `packages/shared/src/inbox/backend.ts`의 `Backend` 인터페이스만 안다. Supabase를 아는 파일은 어댑터 `apps/web/src/backend/{supabase.ts,supabaseResumable.ts}`와 그것을 고르는 `apps/web/src/auth/session.ts`뿐이고, `apps/web/tests/boundary.check.mjs`가 이를 강제한다. 안내서는 [인프라 교체](BACKEND.md), [Supabase 직접 운영](SELF_HOSTING.md).
+
+두 번째 구현으로 `apps/web/src/backend/memory.ts`(메모리 서버)를 두었고, `apps/web/tests/backend-contract.check.mjs`가 실제 클라이언트 모듈과 실제 암호화로 전체 흐름을 그 위에서 돌린다. 메모리 구현이 재현하지 않는 것(정리 대기열, 토큰 만료 시점, 채널 권한의 확인 시점 등)은 에이전트 보고에 있고 BACKEND.md의 누수 목록과 함께 본다. 서버 로직 자체는 여전히 Postgres 함수(마이그레이션 19개)에 있으므로, Postgres가 아닌 곳으로 가려면 그 로직을 다시 구현해야 한다.
+
+검증: 타입 검사, 빌드, `npm run check`(경계·어댑터·계약 포함). 독립 에이전트가 변경 전후를 대조해 동작 차이를 찾지 못했다. 이후 사용자가 macOS에서 `npm run verify`를 실행해 전부 통과했다(Node 검사 30줄, 마이그레이션 001~019, SQL 9개, 동시성 2개, 브라우저 20개, 실제 로컬 스택 종단 7개). 로그인·변경 신호·문서 중계·파일 올리기가 모두 새 어댑터를 거친 상태에서의 결과다.
+
+남은 누수(고치지 않음): 업로드·다운로드 실패의 이름이 계약에 없어 어댑터의 `UPLOAD_HTTP_<상태>`를 화면이 그대로 해석한다. `watch(table, column, value)`와 RPC 인자 이름(`p_…`)은 Postgres 모양이다. 환경 변수 이름과 CSP의 통신 대상이 `VITE_SUPABASE_URL` 하나에 묶여 있다. 실시간 중계 간격 70ms는 공급자의 메시지 한도와 무관하게 고정이다. 정리 워커는 인터페이스 밖이다.
+
+**배포 명령 정정**: CLI v3의 `supabase db push`는 기본 대상이 로컬이다. 클라우드 프로젝트에는 `--remote`가 필요하다. `DOCS/DEPLOY.md`를 고쳤다.
+
+직접 운영 절차는 실행한 적이 없다. 확인하지 못한 일곱 가지는 SELF_HOSTING.md 끝에 있다.
+
 ## 2026-12-24 병렬 작업과 독립 보안 검토 (Claude Code, 브랜치 `post-mvp`)
 
 `main`은 `66672b4`(검증 통과 상태)로 올렸다. 이후 작업은 `post-mvp`에 커밋했다. 사용자가 macOS에서 `npm run verify`를 실행해 전부 통과했다: 마이그레이션 001~019, SQL 테스트 9개, 동시성 스크립트 2개, 브라우저 20개(1개 선택 실행), 실제 로컬 스택 종단 7개(자동 삭제, 문구 변경, 보기 전용·확대 포함), Node 검사 15종. 문서에서 한 글자가 상대 화면에 보이기까지 114 ms(로컬).

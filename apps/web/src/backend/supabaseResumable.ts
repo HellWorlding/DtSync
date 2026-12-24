@@ -1,9 +1,10 @@
 const CHUNK_BYTES = 6 * 1024 * 1024;
 
-export interface ResumableState { uploadUrl: string | null }
+import type { UploadState as ResumableState } from '../../../../packages/shared/src/inbox/backend';
 
 interface UploadOptions {
   endpoint: string;
+  bucket: string;
   file: Blob;
   objectKey: string;
   headers: () => Promise<Record<string, string>>;
@@ -26,7 +27,7 @@ async function request(url: string, init: RequestInit): Promise<Response> {
 }
 
 export async function uploadResumable(options: UploadOptions): Promise<void> {
-  const { endpoint, file, objectKey, signal, onProgress, state } = options;
+  const { endpoint, bucket, file, objectKey, signal, onProgress, state } = options;
   const base = new URL('/storage/v1/upload/resumable', endpoint);
   const common = async () => ({ ...await options.headers(), 'Tus-Resumable': '1.0.0' });
   let offset = 0;
@@ -43,7 +44,7 @@ export async function uploadResumable(options: UploadOptions): Promise<void> {
   }
   if (!state.uploadUrl) {
     const meta = [
-      ['bucketName', 'inbox-files'], ['objectName', objectKey],
+      ['bucketName', bucket], ['objectName', objectKey],
       ['contentType', file.type || 'application/octet-stream'], ['cacheControl', '3600'],
     ].map(([key, value]) => `${key} ${metadata(value)}`).join(',');
     const response = await request(base.href, {

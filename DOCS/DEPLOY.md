@@ -20,13 +20,15 @@ npm run verify
    ```sh
    supabase login
    supabase link --project-ref <프로젝트 ref>
-   supabase db push --dry-run
+   supabase db push --remote --dry-run
    ```
 
-   `001`~`016` 열여섯 개가 나열되는지 확인한 뒤 적용한다. 새 프로젝트의 빈 DB에만 실행한다.
+   CLI v3에서 DB 명령의 기본 대상은 로컬 스택이다. 연결한 클라우드 프로젝트에 적용하려면 `--remote`가 있어야 하고, `--remote` 없이 실행하면 로컬 DB에만 적용된다. 출력 첫 줄의 `Target:`이 클라우드 프로젝트인지 확인한다.
+
+   `001`~`019` 열아홉 개가 나열되는지 확인한 뒤 적용한다. 새 프로젝트의 빈 DB에만 실행한다.
 
    ```sh
-   supabase db push
+   supabase db push --remote
    ```
 
    `016`은 Realtime 권한 테이블(`realtime.messages`)에 정책을 만든다. 로컬에서는 됐지만 호스팅에서 거부되면 여기서 멈춘다. 그 오류 메시지를 그대로 남긴다.

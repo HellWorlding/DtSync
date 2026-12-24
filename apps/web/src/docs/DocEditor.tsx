@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import type { Backend, RelayChannel } from '../../../../packages/shared/src/inbox/backend';
 import * as Y from 'yjs';
 import { appendDocUpdate, compactDoc, fetchDocUpdates, openDoc, openLiveFrame, sealLiveFrame } from '../../../../packages/shared/src/inbox/docs';
 import { DEFAULT_ZOOM, ZOOM_STEPS, pageSize, stepZoom, toDocumentPoint } from './geometry';
@@ -13,7 +13,6 @@ const DRAFT_TTL_MS = 5_000;
 const MAX_POINTS = 4_000;
 const MAX_PASTE_CHARS = 60_000;
 const COLORS = [['#1d2420', '검정'], ['#c0392b', '빨강'], ['#1f6fb2', '파랑']] as const;
-let subscriptions = 0;
 
 type Tool = 'type' | 'pen' | 'erase';
 
@@ -41,7 +40,7 @@ function pathOf(points: number[]): string {
 
 // One document: typed text and a pen layer over it, both merged across devices.
 export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
-  client: SupabaseClient; accountKey: CryptoKey; ownerId: string; docId: string; onClose: () => void;
+  client: Backend; accountKey: CryptoKey; ownerId: string; docId: string; onClose: () => void;
 }) {
   const [state, setState] = useState<DocSessionState>({ status: 'loading', title: '', saving: false, error: null });
   const [strokes, setStrokes] = useState<Stroke[]>([]);
@@ -104,7 +103,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
     session.current = current;
     let closed = false;
     let connected = false;
-    let liveChannel: RealtimeChannel | null = null;
+    let liveChannel: RelayChannel | null = null;
     let liveReady = false;
     let outbox: Uint8Array[] = [];
     let outTimer: number | undefined;
@@ -120,7 +119,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       if (merged.length > MAX_LIVE_BYTES) return;
       try {
         const d = await sealLiveFrame(key, ownerId, docId, merged);
-        if (!closed && liveReady) void liveChannel.send({ type: 'broadcast', event: 'u', payload: { d } });
+        if (!closed && liveReady) liveChannel.send('u', { d });
       } catch {
         // The saved path still delivers this change.
       }
@@ -134,7 +133,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       if (!liveReady || !key || !liveChannel) return;
       const channel = liveChannel;
       void sealLiveFrame(key, ownerId, docId, new Uint8Array(new TextEncoder().encode(JSON.stringify(frame))))
-        .then(d => { if (!closed && liveReady) void channel.send({ type: 'broadcast', event: 'ink', payload: { d } }); })
+        .then(d => { if (!closed && liveReady) channel.send('ink', { d }); })
         .catch(() => undefined);
     };
     const receiveInk = (frame: InkFrame) => {
@@ -185,25 +184,18 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       showText();
       showStrokes();
       if (!key) return;
-      // The client hands back an existing channel of the same name, so one left over
-      // from a previous mount has to be gone before this one is configured.
-      const topic = `doc:${docId}`;
-      const stale = client.getChannels().find(channel => channel.topic === `realtime:${topic}`);
-      if (stale) await client.removeChannel(stale);
-      if (closed) return;
       const open = async (payload: unknown) => openLiveFrame(key!, ownerId, docId, String((payload as { d?: unknown } | null)?.d));
-      liveChannel = client.channel(topic, { config: { private: true, broadcast: { self: false } } })
-        .on('broadcast', { event: 'u' }, message => { void open(message.payload).then(data => { if (!closed) current.applyLive(data); }).catch(() => undefined); })
-        .on('broadcast', { event: 'ink' }, message => {
-          void open(message.payload).then(data => { if (!closed) receiveInk(JSON.parse(new TextDecoder().decode(data)) as InkFrame); }).catch(() => undefined);
-        })
-        .subscribe(status => { if (!closed) { liveReady = status === 'SUBSCRIBED'; setLive(liveReady); } });
+      liveChannel = client.relay(`doc:${docId}`, (event, payload) => {
+        if (event === 'u') void open(payload).then(data => { if (!closed) current.applyLive(data); }).catch(() => undefined);
+        if (event === 'ink') {
+          void open(payload).then(data => { if (!closed) receiveInk(JSON.parse(new TextDecoder().decode(data)) as InkFrame); }).catch(() => undefined);
+        }
+      }, isConnected => { if (!closed) { liveReady = isConnected; setLive(isConnected); } });
     });
 
     const wake = () => { if (!closed && document.visibilityState === 'visible') void current.sync(); };
-    const channel = client.channel(`doc-versions:${docId}:${++subscriptions}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'doc_versions', filter: `doc_id=eq.${docId}` }, wake)
-      .subscribe(status => { if (!closed) { connected = status === 'SUBSCRIBED'; if (connected) wake(); } });
+    const signal = client.watch('doc_versions', 'doc_id', docId, () => wake(),
+      isConnected => { if (!closed) { connected = isConnected; if (connected) wake(); } });
     const timer = window.setInterval(() => {
       if (!connected) wake();
       // A device that stopped mid-stroke must not leave its unfinished line on screen.
@@ -222,7 +214,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       liveReady = false;
       sendInk.current = () => undefined;
       if (outTimer !== undefined) clearTimeout(outTimer);
-      if (liveChannel) void client.removeChannel(liveChannel);
+      liveChannel?.close();
       clearInterval(timer);
       window.removeEventListener('focus', wake);
       window.removeEventListener('online', wake);
@@ -230,7 +222,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       // Last typed characters go out before the session is dropped.
       void current.sync().finally(() => current.dispose());
       session.current = null;
-      void client.removeChannel(channel);
+      signal.close();
     };
   }, [client, accountKey, ownerId, docId]);
 

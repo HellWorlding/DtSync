@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from './backend';
 import { itemContext, openBytes, sealBytes, sealText } from './crypto';
 import { safeFileName } from './names';
 import { openMeta } from './text';
@@ -6,7 +6,6 @@ import { openMeta } from './text';
 export { isRiskyFileName, safeFileName } from './names';
 import type { ItemLifetime, ItemMeta } from './types';
 
-export const FILE_BUCKET = 'inbox-files';
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 export function describeFileError(error: unknown): string {
@@ -53,7 +52,7 @@ export async function sealFile(key: CryptoKey, ownerId: string, requestId: strin
 }
 
 // A file's lifetime starts when its upload is confirmed. A retry must pass the same value.
-export async function beginFile(client: SupabaseClient, requestId: string, sealed: SealedFile, ownerId: string, lifetime: ItemLifetime = null): Promise<FileReservation> {
+export async function beginFile(client: Backend, requestId: string, sealed: SealedFile, ownerId: string, lifetime: ItemLifetime = null): Promise<FileReservation> {
   const { data, error } = await client.rpc('begin_file', {
     p_request_id: requestId,
     p_enc_meta: sealed.enc_meta,
@@ -66,17 +65,15 @@ export async function beginFile(client: SupabaseClient, requestId: string, seale
   return data as FileReservation;
 }
 
-export async function finishFile(client: SupabaseClient, id: string): Promise<FinishedFile> {
+export async function finishFile(client: Backend, id: string): Promise<FinishedFile> {
   const { data, error } = await client.rpc('finish_file', { p_id: id });
   if (error) throw error;
   if (data?.state !== 'ready') throw new Error(data?.state === 'deleted' ? 'ITEM_DELETED' : 'UPLOAD_INCOMPLETE');
   return data as FinishedFile;
 }
 
-export async function downloadFile(client: SupabaseClient, key: CryptoKey, id: string): Promise<{blob: Blob; filename: string}> {
-  const initial = await client.auth.getSession();
-  if (initial.error) throw initial.error;
-  const owner = initial.data.session?.user.id;
+export async function downloadFile(client: Backend, key: CryptoKey, id: string): Promise<{blob: Blob; filename: string}> {
+  const owner = (await client.session())?.userId;
   if (!owner) throw new Error('AUTH_REQUIRED');
   const { data: item, error } = await client.rpc('get_item', { p_id: id });
   if (error) throw error;
@@ -84,13 +81,9 @@ export async function downloadFile(client: SupabaseClient, key: CryptoKey, id: s
     throw new Error('NOT_FOUND');
   }
   const meta = await openMeta(key, owner, item.request_id, item.enc_meta);
-  const { data: sealed, error: downloadError } = await client.storage.from(FILE_BUCKET).download(item.object_key);
-  if (downloadError) throw downloadError;
-  if (!sealed) throw new Error('DOWNLOAD_FAILED');
+  const sealed = await client.download(item.object_key);
   const bytes = await openBytes(key, new Uint8Array(await sealed.arrayBuffer()), itemContext(owner, item.request_id, 'file'));
-  const current = await client.auth.getSession();
-  if (current.error) throw current.error;
-  if (current.data.session?.user.id !== owner) throw new Error('AUTH_REQUIRED');
+  if ((await client.session())?.userId !== owner) throw new Error('AUTH_REQUIRED');
   // Always a generic type: if a browser shows the blob instead of saving it, an HTML or
   // SVG file must not render inside this app's origin, where it could reach the session and key.
   return { blob: new Blob([bytes], { type: 'application/octet-stream' }), filename: safeFileName(meta.name || meta.title) };

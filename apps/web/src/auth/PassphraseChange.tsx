@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from '../../../../packages/shared/src/inbox/backend';
 import { MIN_PASSPHRASE_LENGTH } from '../../../../packages/shared/src/inbox/crypto';
 import { changePassphrase, describeVaultError } from '../../../../packages/shared/src/inbox/vault';
 
 // Shown only while the inbox is unlocked. The form is not in the page until asked
 // for, and neither passphrase is sent anywhere: the device re-wraps the same key.
-export function PassphraseChange({ client, ownerId }: { client: SupabaseClient; ownerId: string }) {
+export function PassphraseChange({ client, ownerId }: { client: Backend; ownerId: string }) {
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');

@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Backend } from './backend';
 import { fromBase64, openBytes, openText, sealBytes, sealText, toBase64 } from './crypto';
 
 // Transport for documents edited on several devices at once. The change records
@@ -82,12 +82,12 @@ export async function prepareDoc(accountKey: CryptoKey, ownerId: string, title: 
   }
 }
 
-export async function createDoc(client: SupabaseClient, doc: NewDoc, ownerId: string): Promise<void> {
+export async function createDoc(client: Backend, doc: NewDoc, ownerId: string): Promise<void> {
   const { error } = await client.rpc('create_doc', { p_id: doc.id, p_enc_key: doc.enc_key, p_enc_meta: doc.enc_meta, p_expected_owner: ownerId });
   if (error) throw error;
 }
 
-export async function listDocs(client: SupabaseClient, accountKey: CryptoKey, ownerId: string): Promise<DocSummary[]> {
+export async function listDocs(client: Backend, accountKey: CryptoKey, ownerId: string): Promise<DocSummary[]> {
   const { data, error } = await client.rpc('list_docs');
   if (error) throw error;
   if (!Array.isArray(data)) throw new Error('INVALID_LIST_RESPONSE');
@@ -102,7 +102,7 @@ export async function listDocs(client: SupabaseClient, accountKey: CryptoKey, ow
   }));
 }
 
-async function readUpdates(client: SupabaseClient, id: string, afterSeq: number) {
+async function readUpdates(client: Backend, id: string, afterSeq: number) {
   const { data, error } = await client.rpc('get_doc_updates', { p_id: id, p_after_seq: afterSeq });
   if (error) throw error;
   if (!data || !Array.isArray(data.updates) || typeof data.enc_key !== 'string') throw new Error('NOT_FOUND');
@@ -117,7 +117,7 @@ async function openUpdates(key: CryptoKey, ownerId: string, id: string, rows: Ar
   })));
 }
 
-export async function openDoc(client: SupabaseClient, accountKey: CryptoKey, ownerId: string, id: string): Promise<OpenedDoc> {
+export async function openDoc(client: Backend, accountKey: CryptoKey, ownerId: string, id: string): Promise<OpenedDoc> {
   const stored = await readUpdates(client, id, 0);
   const key = await openDocKey(accountKey, ownerId, id, stored.enc_key);
   return {
@@ -129,12 +129,12 @@ export async function openDoc(client: SupabaseClient, accountKey: CryptoKey, own
 
 // Returns what arrived after afterSeq. A snapshot may be among them; it already
 // contains earlier changes, which merging tolerates.
-export async function fetchDocUpdates(client: SupabaseClient, key: CryptoKey, ownerId: string, id: string, afterSeq: number): Promise<{ head_seq: number; updates: DocUpdate[] }> {
+export async function fetchDocUpdates(client: Backend, key: CryptoKey, ownerId: string, id: string, afterSeq: number): Promise<{ head_seq: number; updates: DocUpdate[] }> {
   const stored = await readUpdates(client, id, afterSeq);
   return { head_seq: stored.head_seq, updates: await openUpdates(key, ownerId, id, stored.updates) };
 }
 
-export async function appendDocUpdate(client: SupabaseClient, key: CryptoKey, ownerId: string, id: string, update: Uint8Array<ArrayBuffer>): Promise<number> {
+export async function appendDocUpdate(client: Backend, key: CryptoKey, ownerId: string, id: string, update: Uint8Array<ArrayBuffer>): Promise<number> {
   if (update.length > MAX_DOC_UPDATE_BYTES) throw new Error('UPDATE_TOO_LARGE');
   const { data, error } = await client.rpc('append_doc_update', {
     p_id: id, p_enc_update: toBase64(await sealBytes(key, update, context(ownerId, id, 'doc-update'))),
@@ -146,7 +146,7 @@ export async function appendDocUpdate(client: SupabaseClient, key: CryptoKey, ow
 
 // `snapshot` must be the merged state of every change this device has applied
 // up to and including uptoSeq, with none missing. The server cannot check that.
-export async function compactDoc(client: SupabaseClient, key: CryptoKey, ownerId: string, id: string, uptoSeq: number, snapshot: Uint8Array<ArrayBuffer>): Promise<void> {
+export async function compactDoc(client: Backend, key: CryptoKey, ownerId: string, id: string, uptoSeq: number, snapshot: Uint8Array<ArrayBuffer>): Promise<void> {
   if (snapshot.length > MAX_DOC_SNAPSHOT_BYTES) throw new Error('UPDATE_TOO_LARGE');
   const { error } = await client.rpc('compact_doc', {
     p_id: id, p_upto_seq: uptoSeq, p_enc_snapshot: toBase64(await sealBytes(key, snapshot, context(ownerId, id, 'doc-update'))),
@@ -164,12 +164,12 @@ export async function openLiveFrame(key: CryptoKey, ownerId: string, id: string,
   return openBytes(key, fromBase64(envelope), context(ownerId, id, 'doc-live'));
 }
 
-export async function renameDoc(client: SupabaseClient, key: CryptoKey, ownerId: string, id: string, title: string): Promise<void> {
+export async function renameDoc(client: Backend, key: CryptoKey, ownerId: string, id: string, title: string): Promise<void> {
   const { error } = await client.rpc('rename_doc', { p_id: id, p_enc_meta: await sealTitle(key, ownerId, id, title) });
   if (error) throw error;
 }
 
-export async function deleteDoc(client: SupabaseClient, id: string): Promise<void> {
+export async function deleteDoc(client: Backend, id: string): Promise<void> {
   const { error } = await client.rpc('delete_doc', { p_id: id });
   if (error) throw error;
 }
