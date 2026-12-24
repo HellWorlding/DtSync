@@ -8,6 +8,12 @@
 - **같은 계정의 공용 인박스로 한다.** 기기별 수신함이나 수신 기기 선택은 만들지 않는다. 현재 구현과 같다.
 - 우선 용도는 두 가지다. 개발 중 다른 PC로 원문·파일·이미지를 보내는 것, 프린트방 같은 공용 PC에서 PDF 등을 안전하게 열어 인쇄하는 것.
 
+## 2026-12-25 NHN Cloud 직접 운영 준비 (Claude Code, 브랜치 `post-mvp`)
+
+사용자 결정: Supabase 호스팅의 무료 프로젝트 자리가 없어(무료 2개 사용 중), Supabase를 NHN Cloud 가상 서버 한 대에서 직접 운영한다. 사용자는 12개월 무료 크레딧이 있다고 했다.
+
+`DOCS/NHN.md`(15단계 절차, 되돌리기, 미확인 18건, 공개 전 점검표)와 `deploy/nhn/`(`harden.sh`, `backup.sh`, 참고용 `Caddyfile.example`)을 추가했다. **어느 것도 실행된 적이 없다.** 스크립트는 문법 검사만 했다. 시작 사양은 `m2.c2m4`에 스왑 4 GiB·루트 SSD 80 GB 이상을 권했고, 웹앱은 준비가 끝난 Vercel에서 내보내는 쪽을 권했다. 인스턴스 타입의 규격·가격과 크레딧의 조건은 공식 자료로 확인하지 못했으므로 사용자가 콘솔과 요금 계산기에서 확인해야 한다. 도메인이 아직 정해지지 않았고, 도메인 없이는 HTTPS와 그 위의 암호화 기능이 동작하지 않는다. `npm run verify`는 로컬 스택 전용이라 이 서버를 검증하지 못하며, 서버 검증은 문서 10단계의 수동 점검표다.
+
 ## 2026-12-24 인프라 경계 (Claude Code, 브랜치 `post-mvp`)
 
 사용자 요청: 인프라를 갈아치울 수 있게 한다. 화면과 공용 모듈은 이제 `packages/shared/src/inbox/backend.ts`의 `Backend` 인터페이스만 안다. Supabase를 아는 파일은 어댑터 `apps/web/src/backend/{supabase.ts,supabaseResumable.ts}`와 그것을 고르는 `apps/web/src/auth/session.ts`뿐이고, `apps/web/tests/boundary.check.mjs`가 이를 강제한다. 안내서는 [인프라 교체](BACKEND.md), [Supabase 직접 운영](SELF_HOSTING.md).
