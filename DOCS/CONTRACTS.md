@@ -1,49 +1,59 @@
 # 데이터 모델과 API 계약
 
-웹과 확장이 같은 계약을 쓴다. 아래 이름은 구현 제안이며, 모든 시간은 UTC, 식별자는 UUID다. 공개 범위는 로그인한 소유자 한 명이다.
+웹과 확장이 같은 계약을 쓴다. 모든 시간은 UTC, 식별자는 UUID다. 공개 범위는 로그인한 소유자 한 명이며, 같은 계정의 모든 기기가 하나의 공용 인박스를 본다.
+
+## 종단간 암호화
+
+본문·제목·미리보기·기기 별칭·파일명·파일 형식·파일 바이트는 기기에서 암호화한 뒤 서버로 보낸다. 서버는 이 값을 읽거나 검색할 수 없다. 서버가 아는 것은 소유자, 항목 종류(text/file), 시각, 암호문 크기, 요청 ID, 항목 수다.
+
+| 항목 | 규칙 |
+|---|---|
+| 계정 키 | 기기에서 만든 무작위 256비트 AES-GCM 키. 추출 불가로 가져와 사용한다 |
+| 암호화 문구 | 로그인 비밀번호와 별개이며 12자 이상. NFKC로 정규화한 뒤 PBKDF2-SHA256(기본 600,000회, 허용 100,000~10,000,000회)으로 감싸는 키를 유도한다. 문구는 서버로 가지 않는다 |
+| `account_keys` | `owner_id, salt, iterations, wrapped_key, created_at`. 계정 키를 문구에서 유도한 키로 감싼 값만 저장한다. 처음 만든 기기의 값이 유지되고 덮어쓰지 않는다. 직접 조회 권한은 없고 RPC로만 읽는다 |
+| 봉투 | `버전(1바이트) ‖ nonce(12) ‖ 암호문 ‖ 태그(16)`. 텍스트 열에는 Base64로, 파일은 그대로 Storage에 둔다. 평문보다 29바이트 크다 |
+| 결합 문자열 | 추가 인증 데이터로 `dtsync:v1:{owner_id}:{request_id}:{meta\|body\|file}`를 쓴다. 서버가 한 항목의 암호문을 다른 항목인 것처럼 내주면 복호화가 실패한다. 계정 키 봉투는 `dtsync:v1:{owner_id}:account-key`다 |
+| 기기에 남기기 | 선택했을 때만 추출 불가 키를 IndexedDB에 둔다. 로그아웃·세션 만료 시 지운다. 공용 PC에서는 선택하지 않는다 |
+
+문구를 잊으면 기존 항목을 복구할 방법이 없다. 문구 변경과 키 교체는 아직 구현하지 않았다. 웹앱 코드를 내려주는 호스팅이 변조되면 키가 노출될 수 있으므로 정적 호스팅 계정과 배포 권한도 신뢰 경계에 포함된다.
 
 ## 저장 모델
 
 | 데이터 | 필드와 제약 |
 |---|---|
-| `items` | `id, owner_id, request_id, request_hash, kind, state, source_label, created_at, ready_at`. 기본 키 id, 유일 키 (owner_id, request_id). kind는 text/file. state는 pending/ready/deleted. 생성 시 기기 별칭을 복사한다 |
-| 텍스트 항목의 열 | `body, title`. UTF-8 원문을 저장하고 제목은 첫 번째 비어 있지 않은 줄에서 최대 80자를 취한다. 텍스트와 URL·코드·Markdown을 같은 자료형으로 읽고 쓴다 |
-| 파일 항목의 열 | `original_name, object_key, expected_bytes, stored_bytes, media_type`. 키는 서버가 생성한 owner_id/item_id. 객체 경로는 유일하고 원래 이름은 표시·다운로드용이다. 텍스트 열과 파일 열의 배타성은 DB 제약으로 보장한다 |
-| `inbox_versions` | owner_id 기본 키, revision 단조 증가. 개인 계정 생성 시 0으로 초기화한다. ready 전환이나 ready 항목 삭제 시 같은 트랜잭션에서 1 증가한다. 이 테이블의 UPDATE만 구독한다 |
-| 기기 설정 | 브라우저 프로필에 계정별 별칭 저장. 같은 OS의 PC도 다른 이름을 쓸 수 있다. 별칭이 없으면 source_label은 null로 저장하고 화면에는 기본 출처명을 표시한다. 초기에는 기기 테이블이나 수신자 관계가 필요하지 않다 |
+| `items` | `id, owner_id, request_id, request_hash, kind, state, enc_meta, enc_body, object_key, expected_bytes, stored_bytes, created_at, ready_at, deleted_at`. 유일 키 (owner_id, request_id). kind는 text/file, state는 pending/ready/deleted |
+| `enc_meta` | 모든 항목의 메타데이터 봉투. JSON `{title, preview, source_label}`, 파일은 `{name, media_type, size}`를 더한다. 제목은 첫 비어 있지 않은 줄의 80자, 미리보기는 본문 앞 200자를 기기에서 만든다. Base64 8,192자 이하 |
+| `enc_body` | 텍스트 항목의 본문 봉투. 평문 128 KiB까지이며 Base64 174,804자 이하. 파일 항목은 null |
+| 파일 | `object_key`는 서버가 만든 `owner_id/item_id`. `expected_bytes`는 암호문 크기로 29~20,971,584바이트(평문 20 MiB + 봉투)다 |
+| 삭제 | deleted가 되는 모든 경로에서 트리거가 `enc_meta`, `enc_body`를 지운다. 파일의 `object_key`는 정리를 위해 남긴다 |
+| `inbox_versions` | owner_id 기본 키, revision 단조 증가. ready 전환이나 ready 항목 삭제 시 같은 트랜잭션에서 1 증가한다. 이 테이블의 UPDATE만 Realtime에 게시한다 |
+| 기기 설정 | 브라우저 프로필에 계정별 별칭 저장. 별칭은 `enc_meta` 안에만 들어간다 |
 
-목록 인덱스는 (owner_id, ready_at DESC, id DESC)에 ready 행만 포함한다. 검색은 소유자의 제목·파일명·본문에 매개변수화한 부분 일치를 적용한다. 검색어의 와일드카드는 일반 문자로 처리한다. 개인 데이터로 측정한 뒤 필요하면 검색 인덱스를 추가한다.
+목록 인덱스는 (owner_id, ready_at DESC, id DESC)에 ready 행만 포함한다.
 
 ## 클라이언트 계약
 
-DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언트는 publishable key와 사용자 액세스 토큰을 전달한다. Storage는 같은 사용자 토큰으로 비공개 버킷에 접근한다. 아래 응답 필드는 웹·확장에서 사용할 공통 DTO다.
-
-현재 텍스트 RPC의 실제 요청 필드는 `p_request_id, p_source_label, p_body`, 목록은 `p_q, p_cursor, p_limit`, 상세와 삭제는 `p_id`다. 아래 표는 필드의 의미를 간단히 표시한다.
+DB 호출은 `POST /rest/v1/rpc/{함수명}`, 본문은 JSON이다. 클라이언트는 publishable key와 사용자 액세스 토큰을 전달한다. `p_expected_owner`는 화면에 고정된 계정 ID이며 서버는 인증 사용자와 다르면 `ACCOUNT_CHANGED`로 거절한다. 파일 버킷은 비공개 `inbox-files`다.
 
 | 함수 또는 동작 | 입력 → 결과 | 보장할 동작 |
 |---|---|---|
-| `send_text` | request_id, source_label, body → id, state, revision | 공백뿐인 입력 및 128 KiB 초과 거절. 검사는 원문을 변형하지 않는다 |
-| `begin_file` | request_id, source_label, original_name, expected_bytes, media_type → id, object_key, state | 20 MiB 이하 검사, pending 예약. 버킷에도 같은 크기 제한 설정 |
-| Storage 업로드 | object_key, 파일 바이트 → 저장 결과 | 본인의 pending 경로 생성만 허용. 덮어쓰기 금지. 작은 파일은 HTTP 업로드, 큰 파일은 같은 경로로 TUS 재개를 사용한다. [업로드 방식](https://supabase.com/docs/guides/storage/uploads/standard-uploads) · [재개·동시성](https://supabase.com/docs/guides/storage/uploads/resumable-uploads) |
-| `finish_file` | id → id, state, revision | 행 잠금 후 Storage가 기록한 버킷·경로·실제 크기를 검사하고 ready 전환. 객체 누락 시 pending 유지. 중복 호출은 이미 확정된 상태 반환 |
-| `list_items` | q?, cursor?, limit? → items[], next_cursor, revision | ready 항목만 최신순. 기본 30개, 상한 100개. 커서는 마지막 (ready_at, id). 같은 DB 스냅샷에서 revision을 읽는다. 검색 조건이 바뀌면 커서를 초기화한다 |
-| `get_item` | id → 원문 또는 파일 메타데이터 | 목록의 짧은 미리보기와 별개로 원문 전체 복사. 파일은 비공개 Storage에서 인증 다운로드 후 원래 이름으로 저장 |
-| `delete_item` | id → id, state | 행 잠금 후 deleted. 목록·본문·Storage 읽기 권한을 즉시 닫고 뒤에서 객체 삭제. 동일 소유자의 중복 삭제는 성공 처리 |
+| `get_account_key` | 없음 → `{salt, iterations, wrapped_key}` 또는 null | null이면 아직 문구를 정한 기기가 없다 |
+| `init_account_key` | p_salt, p_iterations, p_wrapped_key, p_expected_owner → 저장된 값 | 이미 있으면 기존 값을 그대로 돌려준다. 두 기기가 동시에 만들면 먼저 저장된 쪽을 둘 다 쓴다 |
+| `send_text` | p_request_id, p_enc_meta, p_enc_body, p_expected_owner → id, state, revision | 봉투 형식과 크기만 검사한다. 빈 본문과 128 KiB 초과는 기기에서 먼저 막고, 서버는 `BODY_TOO_LARGE`·`INVALID_ENVELOPE`로 거절한다 |
+| `begin_file` | p_request_id, p_enc_meta, p_expected_bytes, p_expected_owner → id, object_key, state | 암호문 크기 범위 검사, pending 예약 |
+| Storage 업로드 | object_key, 암호문 바이트 → 저장 결과 | 본인의 pending 경로 생성만 허용. 덮어쓰기 금지. 6 MiB 이하는 HTTP 업로드, 초과는 같은 경로로 TUS 재개. 한 번 만든 암호문을 재시도에 그대로 쓴다 |
+| `finish_file` | p_id → id, state, revision | 행 잠금 후 Storage가 기록한 실제 크기가 `expected_bytes`와 같은지 검사하고 ready 전환. 객체 누락 시 pending 유지. 중복 호출은 이미 확정된 상태 반환 |
+| `list_items` | p_cursor?, p_limit?, p_with_body? → items[], next_cursor, revision | ready 항목만 최신순. 기본 30개, 상한 100개. 커서는 마지막 (ready_at, id). 행은 id, kind, request_id, enc_meta, ready_at, stored_bytes. `p_with_body`이면 Base64 44,000자 이하인 본문 봉투를 함께 준다 |
+| `get_item` | p_id → enc_meta, enc_body 또는 object_key, request_id | 원문 전체 복사와 파일 다운로드에 쓴다 |
+| `delete_item` | p_id → id, state | 행 잠금 후 deleted. 봉투를 즉시 지우고 Storage 읽기 권한을 닫는다. 동일 소유자의 중복 삭제는 성공 처리 |
 
-예를 들어 맥의 선택 영역에 `npm run dev`가 있을 때 다음 한 요청으로 보낸다.
-
-```http
-POST /rest/v1/rpc/send_text
-Content-Type: application/json
-
-{"p_request_id":"805610f0-ddc9-43bb-ad7c-9f4bcc08d6cd","p_source_label":"맥북","p_body":"npm run dev"}
-```
-
-성공 응답 예시는 `{"id":"fc420345-7f1a-4f24-90cb-0f44141fbd49","state":"ready","revision":18}`이다. Windows는 자신의 revision 변경을 수신하고 목록을 읽는다. 목록 행에는 id, kind, title, preview, source_label, ready_at, stored_bytes를 담는다. 복사 버튼은 get_item의 body를 사용한다.
+검색은 서버에서 할 수 없다. 검색어가 있으면 기기가 `p_with_body`로 인박스 전체를 읽어 복호화하고 제목·파일명·본문에서 찾는다. 복호화한 목록은 revision이 바뀔 때까지 재사용한다. 검색어는 서버로 보내지 않는다. 약 32 KiB를 넘는 본문은 제목과 앞 200자로만 찾는다.
 
 ## 재시도와 정리
 
-- 클라이언트가 같은 보내기를 재시도하면 같은 request_id를 사용한다. 서버는 종류와 불변 입력을 해시해 비교한다. 같은 키·같은 입력은 기존 결과를 돌려주고, 다른 입력은 `REQUEST_CONFLICT`로 거절한다. 사용자가 의도적으로 한 번 더 보내면 새 키를 발급한다.
+- 클라이언트가 같은 보내기를 재시도하면 같은 request_id와 **같은 봉투**를 보낸다. 서버는 봉투를 해시해 비교한다. 같은 키·같은 봉투는 기존 결과를 돌려주고, 다른 봉투는 `REQUEST_CONFLICT`로 거절한다. 다시 암호화하면 nonce가 달라 다른 요청이 되므로, 요청마다 봉투를 한 번만 만들어 보관한다.
 - 업로드 응답만 유실되면 동일 id로 finish_file을 먼저 시도한다. 이미 존재하는 파일은 덮어쓰지 않는다. pending 등록 후 24시간이 지나면 정리 작업이 행을 잠그고 만료 처리한다. 정리와 확정이 경합하면 먼저 유효하게 끝난 전이만 허용한다.
-- 삭제 트랜잭션에서 본문·제목·원래 이름을 비운다. 정리 작업은 deleted 객체를 Storage API로 제거하고, 실패 시 같은 키로 재시도한다. 늦게 끝난 업로드로 생긴 고아 객체도 주기적으로 대조해 제거한다. 삭제 표식과 요청 키는 7일 보관 후 정리한다. 자동 재시도 유효 기간은 24시간이다.
-- 사용자용 오류는 인증 만료, 크기 초과, 업로드 미완료, 요청 충돌, 연결 실패를 구분한다. 다른 소유자의 ID와 없는 ID는 동일한 ‘찾을 수 없음’으로 응답한다. 사용자가 내용을 읽거나 파일을 받으려면 ready 소유자 정책을 통과해야 한다. 백업 보관 기간은 호스팅 결정 시 별도로 정한다.
+- 정리 작업은 deleted 객체를 Storage API로 제거하고, 실패 시 같은 키로 재시도한다. 늦게 끝난 업로드로 생긴 고아 객체도 주기적으로 대조해 제거한다. 삭제 표식과 요청 키는 7일 보관 후 정리한다.
+- 정리 워커 `cleanup-storage`는 전용 트리거 비밀값(`CLEANUP_TRIGGER_SECRET`, Vault의 `dtsync_cleanup_trigger_secret`)으로만 호출된다. 스케줄러와 DB에는 service role 키를 두지 않는다.
+- Realtime에는 `inbox_versions`만 게시한다. 클라이언트는 자기 `owner_id` 행의 UPDATE를 구독하고, 받은 revision이 화면의 revision보다 클 때만 현재 조건의 첫 페이지를 다시 읽는다. 구독이 끊긴 동안에는 보이는 탭에서 15초마다 조회한다.
+- 사용자용 오류는 인증 만료, 크기 초과, 업로드 미완료, 요청 충돌, 연결 실패, 문구 불일치, 복호화 실패를 구분한다. 다른 소유자의 ID와 없는 ID는 동일한 ‘찾을 수 없음’으로 응답한다. 이 기기의 키로 열 수 없는 항목은 목록에 표시하되 삭제만 허용한다.

@@ -1,12 +1,92 @@
 # 다음 세션에 넘길 내용
 
-**현재 상태 · PR-01 부분 착수 · 인증 구현과 검증 미완료**
+**현재 상태 · PR-01~10 구현 초안 · 실제 인증·Storage·Realtime·실기기 검증 미완료**
+
+## 2026-12-24 사용자 결정
+
+- **종단간 암호화가 필요하다.** 아래 ‘검토할 설계 가정’의 첫 행(서비스가 원문을 저장)은 더 이상 유효하지 않다. 같은 날 구현했다(아래 ‘종단간 암호화 구현’ 절). 키 출처는 사용자 답을 받기 전에 권장안인 **로그인 비밀번호와 분리한 암호화 문구**로 진행했으므로 사용자 확인이 필요하다.
+- **같은 계정의 공용 인박스로 한다.** 기기별 수신함이나 수신 기기 선택은 만들지 않는다. 현재 구현과 같다.
+- 우선 용도는 두 가지다. 개발 중 다른 PC로 원문·파일·이미지를 보내는 것, 프린트방 같은 공용 PC에서 PDF 등을 안전하게 열어 인쇄하는 것.
+
+## 2026-12-24 종단간 암호화 구현 (Claude Code)
+
+계약은 [데이터·API 계약](CONTRACTS.md)의 ‘종단간 암호화’ 절이 기준이다.
+
+- `supabase/migrations/20261211001300_end_to_end_encryption.sql` · 평문 열(body, title, source_label, original_name, media_type)을 없애고 `enc_meta`, `enc_body`, `account_keys`를 추가했다. `send_text`·`begin_file`·`list_items`의 시그니처가 바뀌었고 서버 검색(`p_q`)은 없어졌다. 삭제되지 않은 평문 항목이 있으면 마이그레이션이 `PLAINTEXT_ITEMS_PRESENT`로 멈춘다. 내용을 스스로 지우지 않는다.
+- `packages/shared/src/inbox/{crypto.ts,vault.ts,text.ts,files.ts,types.ts}` · AES-GCM 봉투, PBKDF2로 감싼 계정 키, 기기 검색.
+- `apps/web/src/auth/{Vault.tsx,keyStore.ts}`, `App.tsx` · 로그인 뒤 암호화 문구 만들기·잠금 해제 화면. ‘이 기기에서 잠금 해제 유지’는 선택이며 로그아웃·세션 만료 때 지운다.
+- `apps/web/src/files/upload.ts` · 파일을 한 번 암호화해 그 암호문으로 업로드·재개한다.
+- 테스트: `apps/web/tests/crypto.check.mjs`(신규), `file-transport.check.mjs`(암호문 기준으로 재작성), `supabase/tests/*.sql`과 `account_keys.sql`(병렬 에이전트가 재작성, 미실행), Playwright 스펙과 `vault.spec.ts`(병렬 에이전트가 재작성, 미실행).
+
+실행한 검증: `npm run build`, `npm run check`(Node 검사 5종: 암호화, 목록, 파일 전송, 정리 워커). 암호화 검사는 맞는 문구·계정에서만 키가 열리는지, 한글 문구의 NFC/NFD가 같은 키를 여는지, 변조·항목 바꿔치기가 거절되는지, 봉투 크기가 DB 한도와 맞는지, 검색어가 서버 요청에 실리지 않는지를 확인한다.
+
+사용자가 같은 날 macOS에서 직접 실행해 확인한 것:
+
+- `supabase db reset` · 로컬 스택에 마이그레이션 001~013이 오류 없이 적용됐다.
+- `supabase test db` · SQL 테스트 6개 통과(account_keys, file_access, file_cleanup, inbox_reads, live_versions, send_text).
+- `npm test` · Playwright Chromium 19개 통과, 1개(설치된 Chrome PDF)는 선택 실행이라 건너뜀. 인증·서버를 모의한 테스트다.
+
+- `npm run test:e2e` · 실제 로컬 스택(로그인·DB·Storage·Realtime)에서 3개 통과. 가상 계정 두 브라우저 프로필로 양방향 텍스트(보내기 포함 표시까지 449 ms, 239 ms. 같은 맥의 로컬 스택이라 네트워크 지연은 없다), 복사 원문 일치, 기기 검색, 150 KB PDF와 7 MiB ZIP(재개 업로드)의 SHA-256 일치, 서버 행에 평문 없음, 삭제 반영과 봉투 삭제, 재로그인 시 문구 재요구, 다른 계정 격리, 공개 가입 차단(`signup_disabled`)을 확인했다. 가상 계정은 끝나고 지운다. 지운 계정의 파일 객체는 로컬 Storage에 고아로 남는다.
+
+이 과정에서 찾은 실제 결함: `supabase/config.toml`이 `[auth.email] enabled = true`만 두고 있었는데, CLI 3.6.0은 이메일 제공자 스위치(`GOTRUE_EXTERNAL_EMAIL_ENABLED`)를 여전히 폐기 예정 키 `enable_signup`에서 만든다. 그래서 모든 비밀번호 로그인이 `email_provider_disabled`로 거절됐다. 두 키를 모두 적어 고쳤다. 모의 테스트로는 잡을 수 없던 문제다. 호스팅 프로젝트는 대시보드 설정을 따르므로 PR-11에서 따로 확인한다.
+- `python3 supabase/tests/verify_migration_concurrency.py` · 통과. 기존 계정 revision 0 백필, 겹친 두 전송이 같은 응답·항목 1건·revision 1. 이 스크립트의 첫 완전 실행이다.
+- `python3 supabase/tests/verify_finish_expiry_race.py` · 통과. 확정이 먼저면 정리가 건너뛰고, 만료가 먼저면 확정이 기다렸다가 `NOT_FOUND`. 대상 컨테이너를 없어진 `dtsync_file_e2e`에서 `dtsync`로 바꿨다.
+
+아직 실행하지 못한 것:
+
+- 정리 워커 `cleanup-storage`를 실제 Edge 런타임에서 돌린 적이 없다. 로컬 Edge 런타임은 다시 뜬 상태다. `CLEANUP_TRIGGER_SECRET`을 넣어 함수를 띄우고 삭제된 파일 객체가 실제로 지워지는지 확인해야 한다.
+- `DTSYNC_CHROME_PDF=1 npm test` · 설치된 Chrome에서 복호화한 PDF가 뷰어로 열리는지.
+- 실기기(Windows, 아이폰 Safari, 공용 PC 시크릿 창)와 실제 프린터 출력.
+
+남은 결정과 한계:
+
+- 문구 변경·키 교체가 없다. 문구를 잊으면 복구할 수 없다는 점을 화면에 적었다.
+- 큰 본문(약 32 KiB 초과)은 제목과 앞 200자로만 검색된다.
+- 후속 AI 요약(PR-14·15)은 서버가 원문을 볼 수 없으므로 기기에서 하거나 항목별로 원문 전송을 허용하는 방식으로 다시 설계해야 한다.
+- 웹앱을 내려주는 호스팅이 변조되면 키가 노출될 수 있다. PR-11에서 CSP와 배포 권한을 함께 정한다.
+
+## 2026-12-24 검토와 PR-09·10 구현 (Claude Code)
+
+전체 코드와 PR-01~08을 성능·보안·구조 관점에서 검토하고, 발견한 문제를 고친 뒤 비어 있던 PR-09(실시간)와 PR-10(검색·페이지)을 구현했다. 커밋은 하지 않았다.
+
+바뀐 경로와 이유:
+
+- `supabase/functions/cleanup-storage/index.ts`, `supabase/migrations/20261211001100_cleanup_trigger_secret.sql`, `supabase/config.toml` · 스케줄러가 service role 키를 Vault와 `pg_net` 대기열에 두던 설계를 전용 트리거 비밀값으로 바꿨다. 비교는 해시 후 상수 시간으로 한다. 함수는 `verify_jwt = false`다.
+- `supabase/migrations/20261211001200_publish_versions.sql`, `supabase/tests/live_versions.sql` · `inbox_versions`만 Realtime에 게시하고, 항목 테이블이 게시되지 않았는지 검사한다.
+- `apps/web/src/inbox/{inboxStore.ts,useInbox.ts,Inbox.tsx}`, `packages/shared/src/inbox/text.ts` · 검색(250ms 지연), 더 보기, revision 구독, 포커스·온라인 복귀 재조회, 연결 끊김 시 15초 조회. 목록 타입은 `types.ts` 하나로 합쳤다.
+- `apps/web/src/inbox/Inbox.tsx` · 복사를 클릭 시점에 시작하는 `ClipboardItem` 방식으로 바꿨다. 아이폰 Safari는 조회 뒤에 시작한 클립보드 쓰기를 거절하기 때문이다. 실패하면 기존처럼 직접 선택용 원문을 보여 준다.
+- `apps/web/src/files/FileComposer.tsx` · 크기 불일치·요청 충돌·만료된 예약처럼 되살릴 수 없는 오류 뒤에는 다음 보내기가 새 예약으로 시작한다. 이전에는 같은 예약으로 계속 실패했다.
+- `supabase/tests/verify_migration_concurrency.py` · 005 이후 마이그레이션이 Storage 스키마를 요구하므로 정의를 함께 복제하도록 고쳤다. **실행하지 못했다.**
+- `package.json` · `npm run check`가 Node 검사 세 개를 실행한다.
+
+이 세션에서 실제로 실행한 검증(macOS, 샌드박스 안):
+
+- `npm run build` 통과. 환경 변수가 없으면 인박스 코드가 번들에서 빠지므로, 가상 주소·키를 넣은 별도 빌드로 전체 번들(약 480 kB, gzip 138 kB)이 만들어지는 것도 확인했다.
+- `npm run check` 통과: 목록 저장소(검색 응답 역전, 중복·역순·누락 신호, 페이지 추가 중 삭제, 로그아웃 뒤 무응답), 파일 전송, 정리 워커.
+- 설치된 realtime 클라이언트에 가짜 소켓을 붙여 `live-search.spec.ts`의 모의 서버 응답 형식(vsn 2.0.0 배열 프레임)으로 구독 성립과 revision 수신이 되는 것을 Node에서 확인했다.
+
+실행하지 못한 검증과 재현 명령. 샌드박스가 로컬 포트 바인딩·브라우저 실행·Docker를 막아 아래는 **한 번도 돌리지 못했다**:
+
+- `npm test` · Playwright 전체. 기존 스펙 13개(설치된 Chrome용 1개는 선택 실행)에 `apps/web/tests/live-search.spec.ts` 2개를 더했다. 기존 테스트가 새 화면(검색칸, 연결 끊김 안내)에서도 통과하는지 여기서 확인해야 한다.
+- `supabase start` 뒤 `supabase test db` · SQL 테스트 5개. 011·012 마이그레이션은 아직 어떤 DB에도 적용해 보지 않았다.
+- `python3 supabase/tests/verify_migration_concurrency.py`, `python3 supabase/tests/verify_finish_expiry_race.py`.
+- 실제 Realtime: 두 브라우저 프로필에서 한쪽이 보낸 항목이 다른 쪽에 새로고침 없이 나타나는지, 다른 계정의 revision 이벤트가 오지 않는지.
+
+검토에서 확인했으나 이번에 고치지 않은 것(결정 또는 PR-11 준비가 필요):
+
+- 보안 헤더. 정적 호스팅에 CSP와 `frame-ancestors`를 걸어야 한다. PDF를 blob 창으로 여는 흐름이 CSP를 물려받으므로 `DTSYNC_CHROME_PDF=1 npm test`로 함께 확인한다.
+- 공용 PC. 세션이 localStorage에 남는다. 시크릿 창이 아닌 곳에서 로그아웃을 잊으면 다음 사용자가 인박스를 본다. ‘이 기기에서 로그인 유지’ 선택지를 둘지 정한다.
+- 계정이 하나이고 가입이 닫혀 있어 비밀번호가 유일한 방어선이다. 호스팅 프로젝트에서 비밀번호 최소 길이, 유출 비밀번호 차단, 로그인 속도 제한을 확인한다.
+- 용량. 예약(pending)과 저장 총량에 상한이 없다. 개인 사용에서는 문제가 아니며 PR-23의 범위다.
+- 정리 워커의 실패가 쌓여도 알림이 없다. `file_cleanup_tasks.attempts`를 주기적으로 보는 방법을 정한다.
+- 검색은 소유자의 본문 전체를 순차 비교한다. 개인 규모에서는 충분하고, 느려지면 트라이그램 인덱스를 검토한다.
+- `apps/web/.env.example`은 민감 파일 차단 규칙에 걸려 읽지 못했다. 내용은 검토하지 않았다.
 
 PR-02~04도 병렬로 구현 초안을 작성했다. `supabase/migrations/20261211000100_inbox.sql`부터 `20261211000400_delete_item.sql`까지 텍스트 저장·조회·삭제와 권한을 정의한다. `packages/shared/src/inbox/`와 `apps/web/src/inbox/`에 API 클라이언트와 웹 화면을 작성했고 SQL 및 브라우저 테스트 초안을 추가했다. 실제 PR이나 커밋은 없다.
 
-PR-02~04는 아직 완료가 아니다. 로컬 Supabase 빈 DB에 마이그레이션 4개를 적용하고 `supabase/tests/`의 두 SQL 파일을 `psql -v ON_ERROR_STOP=1`로 각각 실행해 통과했다. 가상 계정의 원문·크기 경계·재시도·검색·페이지 이동·계정 격리·삭제를 확인했다. 실제 인증과 두 기기 왕복은 미검증이다. `supabase test db`는 두 파일이 TAP 계획을 출력하지 않아 실패한다. TAP 형식으로 전환하거나 직접 psql 실행 방법을 명시해야 한다.
+PR-02~04는 아직 완료가 아니다. 로컬 Supabase 빈 DB에 마이그레이션 4개를 적용하고 `supabase/tests/` 두 SQL 파일에 TAP 출력을 추가해 `supabase test db`로 통과했다. 가상 계정의 원문·크기 경계·재시도·검색·페이지 이동·계정 격리·삭제를 확인했다. 실제 사용자 계정 인증과 두 기기 왕복은 미검증이다.
 
-추가 검증: 독립 임시 PostgreSQL DB에 합성 `auth.users`와 기존 사용자를 만든 뒤 네 마이그레이션을 적용해 revision 0 백필을 확인했다. 두 연결의 동일 요청을 실제로 겹쳐 동일 응답, 항목 1건, revision 1을 확인했다. 임시 DB는 삭제했다. 이는 실제 Supabase 전체 인증 스키마에서 기존 사용자를 대상으로 한 마이그레이션 검증은 아니다.
+추가 검증: 로컬 Supabase의 실제 `auth` 스키마 정의만 복제한 독립 임시 DB에 합성 기존 사용자를 만든 뒤 네 마이그레이션을 적용해 revision 0 백필을 확인했다. 두 연결의 동일 요청을 실제로 겹쳐 동일 응답, 항목 1건, revision 1을 확인했다. 기존 사용자 행은 복사하지 않았고 임시 DB는 삭제했다. 이를 재현할 `supabase/tests/verify_migration_concurrency.py`를 작성했으나 이 최종 스크립트 자체의 전체 실행은 아직 못 했다. 상세 실행 방법은 `supabase/tests/README.md`에 있다.
 
 작업 위치는 `~/DtSync`다. `main` 브랜치에 Git 저장소가 초기화되어 있다. PR-01에서 package.json, 웹 설정과 HTML, Supabase 설정, Playwright 테스트 초안을 만들었다. 로그인 화면과 세션 코드를 작성했으며 실제 계정 및 실기기 검증은 진행하지 못했다.
 
@@ -16,9 +96,39 @@ PR-01은 이메일 주소와 비밀번호로 로그인하는 React 화면, 세�
 
 후속 PR-01/04 수정: `apps/web/src/auth/session.ts`는 기기 이름 저장소를 읽지 못해도 빈 이름으로 시작한다. `apps/web/src/inbox/Inbox.tsx`는 목록 조회 오류와 전송 오류를 분리해 늦은 조회 응답이 전송 실패 안내를 지우지 않게 했다. 관련 회귀 테스트를 추가하여 macOS Playwright 모의 테스트 5개와 빌드가 통과했다. 실인증·실기기 결과는 아니다.
 
+로컬 GoTrue에 가상 가입을 요청해 HTTP 422 `signup_disabled`를 확인했다. 게이트웨이를 통한 접근, 관리자 생성 계정 로그인, 실기기 테스트는 아직 확인하지 못했다.
+
+Supabase CLI v3에서 `auth.email.enable_signup=false`는 이메일 제공자 자체를 비활성화해 기존 사용자 로그인도 막는 결함을 확인했다. `auth.email.enabled=true`로 수정하고 전역 `auth.enable_signup=false`는 유지했다. 별도 인증 테스트 스택에서 수정 후 가상 로그인과 가입 차단을 검증했다. 별도 인증 검증 스택 `dtsync_pr01_check`를 시작했으며 정리하려면 `supabase stop --workdir /private/tmp/dtsync-pr01-check`가 필요하다. 다른 프로젝트의 컨테이너나 데이터는 중지·삭제하지 않는다.
+
+별도 worktree의 가상 Playwright 테스트에서 실패한 초안을 수정하면 새 요청 ID가 발급되고 계정을 전환하면 초안이 사라지는 것을 확인했다(Chromium 7개 통과). 해당 테스트를 본 작업 트리에 통합했다. Playwright 실행 시 Vite가 개인 환경 파일을 읽지 않도록 테스트 전용 `envDir: false`를 설정했다. 통합 후 전체 테스트 재실행은 아직 하지 않았다.
+
 첫 커밋 `7efcf88`은 공개 저장소 `HellWorlding/DtSync`의 main에 푸시했다. `.claude/settings.json`에 Claude Code의 민감 파일 읽기 거부와 샌드박스 설정을 추가했으나 실제 Claude 세션에서 차단 검증은 아직 하지 않았다. `.codex/config.toml`에 민감 파일 접근을 거부하는 `dtsync-safe` 프로필을 추가했다. macOS에서 `codex sandbox -P dtsync-safe`로 가짜 중첩 `.env`는 읽기 실패, 일반 파일은 읽기 성공을 확인했다. 현재 실행 중인 Codex 세션은 기존 workspace-write 설정으로 시작되어 이 프로필이 적용되지 않는다. 새 세션에서 프로필이 활성화됐는지 검증해야 한다. 상위 설정의 `sandbox_mode`나 앱 설정이 구형 샌드박스를 지정하면 프로필이 무시될 수 있다. 승인된 샌드박스 밖 실행이나 다른 앱에는 이 차단이 적용되지 않는다. `.gitignore`는 Git 추적 방지일 뿐 읽기 차단이 아니다.
 
 Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 비활성화한다. 아직 배포 연결은 없다.
+
+## PR-05~08 파일 공유 작업
+
+로컬 포트: 웹 `58641`, Supabase API `56321`, DB `56322`. `58641`은 변경 시점에 사용 중인 리스너가 없음을 확인했다. 실행 중인 Supabase에는 변경한 인증 redirect 설정이 재시작 이후 적용된다.
+
+별도 worktree에서 PR-05 비공개 파일 예약·확정·Storage 정책, PR-06 소형 업로드와 6 MiB 초과 TUS 재개 및 인증 다운로드, PR-07 선택·드롭·이미지 붙여넣기·명시적 전송·다운로드 화면을 작성해 메인 작업 트리에 통합했다. PR-08은 만료·삭제 항목 선점과 재시도, 고아 객체 탐지, Storage API 삭제 워커 및 관리자용 스케줄 설정 함수를 초안으로 추가했다. 파일 오류 메시지와 페이지 밖 파일 드롭으로 인한 이탈도 처리했다.
+
+검증: 통합 웹 빌드 통과. 합성 전송 테스트에서 20 MiB 중단·재개 뒤 SHA-256 일치, 소형 업로드 응답 유실 복구, 계정 전환 거부 및 다운로드 이름·해시 일치를 확인했다. 정리 워커 모의 시험에서 비인증 거부와 실패 재시도 기록을 확인했다. 파일 SQL 및 UI 테스트는 아래 최근 검증에서 실행했다. 격리 Storage/TUS와 두 계정 접근, 확정·만료 DB 경합, Node VM 워커와 실제 Storage를 결합한 삭제·응답 유실·고아 정리를 확인했다. 배포된 Edge 런타임과 스케줄은 미검증이다. 파괴적 정리 워커는 배포·스케줄 활성화하지 않았다. 자세한 절차와 보안 주의는 `supabase/tests/README.md`를 참조한다.
+
+다음: 추가 권한을 사용자에게 반복 요청하지 말고, 배포된 Edge 런타임과 스케줄을 별도 테스트 환경에서 검증하고, 맥·Windows·아이폰 실기기와 PDF 출력 검수를 진행한다. 그 전에는 파일 기능을 실사용 완료로 표시하지 않는다. 변경은 아직 커밋되지 않았다.
+
+## 최근 검증과 리뷰 설정
+
+- Apple Design 스킬을 Codex에 설치하고 웹에 반응형·다크 모드·키보드 포커스 디자인을 적용했다. 가상 화면을 macOS Chromium의 데스크톱/모바일 크기에서 확인했으며 실제 Windows·아이폰은 미검증이다.
+- PDF 항목은 인증된 원본 Blob을 새 브라우저 PDF 뷰어에 열어 인쇄할 수 있다. 팝업 차단, 로그아웃 시 창 정리와 PDF 뷰어 미지원 시 다운로드를 시작하지 않고 안내하는 가상 테스트가 통과했다. macOS에 설치된 Chrome의 새 독립 프로필(헤드리스)에서 합성 PDF가 다운로드 이벤트 없이 뷰어로 열리는 것을 확인했다. 실제 공용 PC 시크릿 창의 프린터 출력과 원본 레이아웃은 미검증이다. `DTSYNC_CHROME_PDF=1 npm test`로 설치된 Chrome 확인을 다시 실행할 수 있다.
+- 화면 계정과 실제 인증 계정이 다르면 텍스트 전송과 파일 예약을 거부하도록 010 마이그레이션과 클라이언트 계약을 추가했다. 이전 RPC는 일반 사용자 실행이 차단되므로 배포 시 클라이언트와 DB를 함께 갱신한다. 격리 DB에서 001~010과 SQL 테스트 4개가 통과했다.
+- 별도 Supabase 환경에서 가상 파일의 실제 Storage 업로드·다운로드 해시, 다른 계정 접근 거부, 삭제 후 접근 거부를 확인했다. 20 MiB 파일은 실제 TUS 첫 청크 후 HEAD 재개 및 인증 다운로드 SHA-256 일치도 확인했다. 파일 확정과 만료 정리의 두 경합 순서를 독립 DB 연결로 시험했다. 빈 격리 스택에서 정리 워커 코드를 Node VM으로 실행해 실제 Storage 삭제, 정상 파일 보존, 삭제 응답 유실 재시도, 늦은 업로드·고아 객체 재수집을 확인했다. 이는 배포된 Edge 런타임·스케줄 검증이 아니다. 실기기 출력도 미검증이다. 테스트 전용 컨테이너는 중지했으며 볼륨은 보존했다. 이 환경은 새 로컬 Supabase 스택이며 새 클라우드 프로젝트는 아직 만들지 않았다.
+
+- Docker 엔진과 `dtsync` 컨테이너는 정상 작동했다. 웹 포트는 `58641`, API는 `56321`, DB는 `56322`로 조정했다.
+- 별도 인증 테스트 스택에서 가상 계정 로그인 200, 틀린 암호 400, 공개 가입 422를 확인했고 가상 계정은 삭제했다. 실제 사용자 계정이나 두 기기는 검증하지 않았다.
+- 실제 Supabase auth·storage 스키마를 복제한 임시 DB에서 마이그레이션 001~009와 SQL 테스트 4개가 통과했고 임시 DB를 삭제했다. 이후 별도 격리 환경에서 실제 Storage 업로드·TUS와 DB 확정·만료 경합을 추가 검증했다.
+- macOS Playwright Chromium 모의 테스트 12개가 통과했다. 스크린샷 테스트의 합성 ClipboardEvent 생성 오류를 수정했다. 실기기 검증은 아니다.
+- GitHub 저장소에서 CodeQL 기본 검사, Dependabot 취약점 경고와 보안 수정 PR을 활성화했다. 첫 CodeQL 검사가 성공했다. Codex AI PR 리뷰 자동 연결은 브라우저 접근 호스트가 없어 아직 완료하지 못했다. 사용자가 두 기능 모두 원했다.
+- 현재 파일 공유 구현, 포트 변경, SQL 테스트 등은 아직 커밋·푸시되지 않았다. 대기 중인 승인 요청 없이 재개한다.
 
 ## 우선순위
 
@@ -33,13 +143,13 @@ Vercel 등 배포 시 main 외 브랜치 자동 배포 및 프리뷰 배포는 �
 
 | 제안 | 바뀌면 영향을 받는 부분 |
 |---|---|
-| 서비스가 원문을 저장할 수 있는 관리형 백엔드 | 종단간 암호화가 필수면 기기 키 관리·검색·AI 처리 위치를 다시 정한다 |
-| 같은 계정 공용 인박스, 수신 기기 선택 생략 | 기기별 비공개 수신함을 원하면 대상과 열람 권한을 모델에 추가한다 |
+| ~~서비스가 원문을 저장할 수 있는 관리형 백엔드~~ · 2026-12-24 종단간 암호화 필수로 결정 | 기기 키 관리·검색·AI 처리 위치를 다시 설계해야 한다 |
+| 같은 계정 공용 인박스, 수신 기기 선택 생략 · 2026-12-24 확정 | 기기별 비공개 수신함을 원하면 대상과 열람 권한을 모델에 추가한다 |
 | 항목은 삭제 전까지 보관, 텍스트 128 KiB·파일 20 MiB로 시작 | 대용량 파일이 잦으면 전송 재개·비용과 계정별 쿼터를 조기에 실측한다 |
 | 네트워크가 끊기면 열린 탭에서 재시도 | 창을 닫은 뒤에도 발송 대기가 필요하면 기기별 오프라인 보관함을 앞당긴다 |
 
 ## 재개 지점
 
-다음 구현 세션은 [PR-01 웹 세션](PRD/PR-01-web-session.md)의 기존 파일을 확인하고 비밀번호 인증을 완성한다. 첫 시연은 PR-04의 양방향 텍스트 왕복이고 개인 웹 MVP 검수는 PR-11이다. 첫 검수 데이터는 한글·들여쓰기·빈 줄을 포함한 가상 코드다. 같은 계정으로 로그인한 맥과 Windows에서 양방향 원문 복사가 성공하면 결과와 소요 시간을 기록한다. [PR별 기획서](PRD/README.md)
+다음 세션은 맨 위 2026-12-24 절의 ‘실행하지 못한 검증’을 먼저 돌려 실패를 고친다. 그다음 호스팅을 정해 [PR-11](PRD/PR-11-personal-release.md)의 실기기 검수로 넘어간다. 첫 시연은 PR-04의 양방향 텍스트 왕복이고 개인 웹 MVP 검수는 PR-11이다. 첫 검수 데이터는 한글·들여쓰기·빈 줄을 포함한 가상 코드다. 같은 계정으로 로그인한 맥과 Windows에서 양방향 원문 복사가 성공하면 결과와 소요 시간을 기록한다. [PR별 기획서](PRD/README.md)
 
 다음 인수인계에는 완료한 작업 번호, 변경 파일, 검증한 OS·브라우저와 결과, 막힌 지점, 다음 작업을 기록한다.
