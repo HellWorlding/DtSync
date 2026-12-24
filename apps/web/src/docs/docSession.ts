@@ -68,7 +68,8 @@ export function shiftIndex(index: number, delta: Array<{ retain?: number; insert
   return result;
 }
 
-export function createDocSession(transport: DocTransport, onChange: (state: DocSessionState) => void, options: { flushMs?: number; compactAfter?: number } = {}) {
+export function createDocSession(transport: DocTransport, onChange: (state: DocSessionState) => void,
+  options: { flushMs?: number; compactAfter?: number; onLocalUpdate?: (update: Uint8Array<ArrayBuffer>) => void } = {}) {
   const flushMs = options.flushMs ?? 400;
   const compactAfter = options.compactAfter ?? 200;
   const doc = new Y.Doc();
@@ -77,6 +78,7 @@ export function createDocSession(transport: DocTransport, onChange: (state: DocS
   let seen = 0;
   let sinceSnapshot = 0;
   let held = false;
+  let liveQueue: Uint8Array<ArrayBuffer>[] = [];
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let queue: Promise<void> = Promise.resolve();
@@ -143,6 +145,7 @@ export function createDocSession(transport: DocTransport, onChange: (state: DocS
   doc.on('update', (change: Uint8Array, origin: unknown) => {
     if (origin === REMOTE || disposed) return;
     pending.push(change);
+    options.onLocalUpdate?.(new Uint8Array(change));
     if (timer === undefined) timer = setTimeout(() => { timer = undefined; void sync(); }, flushMs);
   });
 
@@ -167,7 +170,16 @@ export function createDocSession(transport: DocTransport, onChange: (state: DocS
     // Stops incoming changes from being applied while an input method is composing.
     hold(value: boolean): void {
       held = value;
-      if (!value) void sync();
+      if (value) return;
+      for (const data of liveQueue.splice(0)) Y.applyUpdate(doc, data, REMOTE);
+      void sync();
+    },
+    // A change relayed directly by another device. It is merged at once and will
+    // arrive again through the stored path, which merging tolerates.
+    applyLive(data: Uint8Array<ArrayBuffer>): void {
+      if (disposed || state.status !== 'ready') return;
+      if (held) liveQueue.push(data);
+      else Y.applyUpdate(doc, data, REMOTE);
     },
     dispose(): void {
       disposed = true;

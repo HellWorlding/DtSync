@@ -216,6 +216,35 @@ try {
   assert.equal(three.getState().error, null);
   assert.ok(one.text.toString().endsWith('끊긴 동안 쓴 글'));
 
+  // Directly relayed changes show at once, wait while composing, and are harmless when repeated.
+  const relayed = [];
+  const fast = lib.createDocSession(transport(), () => {}, { flushMs: 100000, onLocalUpdate: update => relayed.push(update) });
+  await fast.ready();
+  lib.applyTextChange(fast.text, fast.text.toString() + ' 소켓으로 먼저');
+  assert.equal(relayed.length, 1);
+  const frame = await lib.sealLiveFrame(sessionDoc.key, owner, sessionDoc.id, relayed[0]);
+  assert.ok(!frame.includes('소켓'));
+  one.applyLive(await lib.openLiveFrame(sessionDoc.key, owner, sessionDoc.id, frame));
+  assert.ok(one.text.toString().endsWith('소켓으로 먼저'));
+  // A relayed change builds on earlier ones, so the receiver must have those first;
+  // until then it waits inside the document and completes when they arrive.
+  await two.sync();
+  two.hold(true);
+  two.applyLive(relayed[0]);
+  assert.ok(!two.text.toString().includes('소켓으로 먼저'));
+  two.hold(false);
+  assert.ok(two.text.toString().endsWith('소켓으로 먼저'));
+  await fast.sync(); await one.sync(); await two.sync();
+  assert.equal(one.text.toString(), fast.text.toString());
+  assert.equal(two.text.toString(), fast.text.toString());
+  assert.equal(one.text.toString().split('소켓으로 먼저').length, 2);
+  // A live frame cannot be passed off as a stored change, nor moved to another document.
+  store.get(sessionDoc.id).rows.push({ seq: 9999, kind: 'update', enc_update: frame });
+  await fails(lib.openDoc(client, accountKey, owner, sessionDoc.id), 'DECRYPT_FAILED');
+  store.get(sessionDoc.id).rows.pop();
+  await fails(lib.openLiveFrame(sessionDoc.key, owner, prepared.id, frame), 'DECRYPT_FAILED');
+  fast.dispose();
+
   // A caret keeps its place when someone else edits before or after it.
   assert.equal(lib.shiftIndex(5, [{ retain: 2 }, { insert: 'abc' }]), 8);
   assert.equal(lib.shiftIndex(5, [{ retain: 7 }, { insert: 'abc' }]), 5);
@@ -223,6 +252,7 @@ try {
   assert.equal(lib.shiftIndex(5, [{ retain: 3 }, { delete: 10 }]), 3);
   for (const session of [one, two, three]) session.dispose();
 
+  console.log('PASS: relayed changes apply at once, wait during composition, repeat harmlessly and cannot be replayed elsewhere');
   console.log('PASS: the editing session batches typing, protects text being composed, compacts, and resends after failures');
   console.log('PASS: simultaneous typing and pen strokes on separate devices converge through encrypted change records');
   console.log('PASS: compaction during editing loses nothing, late devices catch up, and altered or foreign records stop the load');

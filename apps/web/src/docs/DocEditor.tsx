@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import * as Y from 'yjs';
-import { appendDocUpdate, compactDoc, fetchDocUpdates, openDoc } from '../../../../packages/shared/src/inbox/docs';
+import { appendDocUpdate, compactDoc, fetchDocUpdates, openDoc, openLiveFrame, sealLiveFrame } from '../../../../packages/shared/src/inbox/docs';
 import { applyTextChange, createDocSession, shiftIndex, type DocSession, type DocSessionState, type Stroke } from './docSession';
 
 const POLL_MS = 5_000;
+// How often typing and pen movement are relayed while they happen.
+const LIVE_MS = 70;
+const MAX_LIVE_BYTES = 150_000;
+const DRAFT_TTL_MS = 5_000;
 const MAX_POINTS = 4_000;
 const MAX_PASTE_CHARS = 60_000;
 const COLORS = [['#1d2420', '검정'], ['#c0392b', '빨강'], ['#1f6fb2', '파랑']] as const;
 let subscriptions = 0;
 
 type Tool = 'type' | 'pen' | 'erase';
+
+// A stroke still being drawn on another device: `from` is where these points belong.
+interface InkFrame { id: string; color: string; width: number; from: number; points: number[]; done?: boolean }
 
 function describe(error: unknown): string {
   const message = typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : '';
@@ -41,12 +48,15 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
   const [color, setColor] = useState<string>(COLORS[0][0]);
   const [inkVisible, setInkVisible] = useState(true);
   const [draft, setDraft] = useState<Stroke | null>(null);
+  const [remoteDrafts, setRemoteDrafts] = useState<Record<string, Stroke & { at: number }>>({});
+  const [live, setLive] = useState(false);
   const [notice, setNotice] = useState('');
   const [size, setSize] = useState({ width: 0, height: 0 });
   const session = useRef<DocSession | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const drawing = useRef<{ pointer: number; stroke: Stroke; pressure: number; samples: number } | null>(null);
+  const drawing = useRef<{ pointer: number; stroke: Stroke; pressure: number; samples: number; sent: number; timer?: number } | null>(null);
+  const sendInk = useRef<(frame: InkFrame) => void>(() => undefined);
   const pencilSeen = useRef(false);
   const caret = useRef<{ start: Y.RelativePosition; end: Y.RelativePosition } | null>(null);
 
@@ -82,10 +92,54 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       fetch: after => fetchDocUpdates(client, key!, ownerId, docId, after),
       append: update => appendDocUpdate(client, key!, ownerId, docId, update),
       compact: (upto, snapshot) => compactDoc(client, key!, ownerId, docId, upto, snapshot),
-    }, setState);
+    }, setState, { onLocalUpdate: update => relay(update) });
     session.current = current;
     let closed = false;
     let connected = false;
+    let liveChannel: RealtimeChannel | null = null;
+    let liveReady = false;
+    let outbox: Uint8Array[] = [];
+    let outTimer: number | undefined;
+
+    // Fast path: the same encrypted changes go straight to the other devices over the
+    // socket. Nothing here is stored; a lost frame is made up by the saved path.
+    async function flushRelay() {
+      outTimer = undefined;
+      const batch = outbox;
+      outbox = [];
+      if (!liveReady || !key || !liveChannel || batch.length === 0) return;
+      const merged = new Uint8Array(batch.length === 1 ? batch[0] : Y.mergeUpdates(batch));
+      if (merged.length > MAX_LIVE_BYTES) return;
+      try {
+        const d = await sealLiveFrame(key, ownerId, docId, merged);
+        if (!closed && liveReady) void liveChannel.send({ type: 'broadcast', event: 'u', payload: { d } });
+      } catch {
+        // The saved path still delivers this change.
+      }
+    }
+    function relay(update: Uint8Array) {
+      if (!liveReady) return;
+      outbox.push(update);
+      outTimer ??= window.setTimeout(() => void flushRelay(), LIVE_MS);
+    }
+    sendInk.current = frame => {
+      if (!liveReady || !key || !liveChannel) return;
+      const channel = liveChannel;
+      void sealLiveFrame(key, ownerId, docId, new Uint8Array(new TextEncoder().encode(JSON.stringify(frame))))
+        .then(d => { if (!closed && liveReady) void channel.send({ type: 'broadcast', event: 'ink', payload: { d } }); })
+        .catch(() => undefined);
+    };
+    const receiveInk = (frame: InkFrame) => {
+      if (typeof frame?.id !== 'string' || !Array.isArray(frame.points) || frame.points.length > 16_000) return;
+      setRemoteDrafts(drafts => {
+        if (frame.done) { const { [frame.id]: _finished, ...rest } = drafts; return rest; }
+        const points = drafts[frame.id]?.points.slice() ?? [];
+        // A frame that overtook an earlier one leaves a gap; bridge it from the last known point.
+        while (points.length < frame.from) points.push(points[points.length - 2] ?? frame.points[0], points[points.length - 1] ?? frame.points[1]);
+        frame.points.forEach((value, index) => { points[frame.from + index] = Number(value) || 0; });
+        return { ...drafts, [frame.id]: { id: frame.id, color: String(frame.color), width: Number(frame.width) || 2.5, points, at: Date.now() } };
+      });
+    };
 
     const showText = (event?: Y.YTextEvent) => {
       const area = field.current;
@@ -101,16 +155,49 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       if (document.activeElement === area) area.setSelectionRange(start, end);
       fit();
     };
-    const showStrokes = () => setStrokes(current.strokes.toArray());
+    const showStrokes = () => {
+      const all = current.strokes.toArray();
+      setStrokes(all);
+      // The finished stroke replaces the copy that was shown while it was being drawn.
+      setRemoteDrafts(drafts => {
+        const kept = Object.fromEntries(Object.entries(drafts).filter(([id]) => !all.some(stroke => stroke.id === id)));
+        return Object.keys(kept).length === Object.keys(drafts).length ? drafts : kept;
+      });
+    };
     current.text.observe(showText);
     current.strokes.observe(showStrokes);
-    void current.ready().then(() => { if (!closed) { showText(); showStrokes(); } });
+    void current.ready().then(async () => {
+      if (closed) return;
+      showText();
+      showStrokes();
+      if (!key) return;
+      // The client hands back an existing channel of the same name, so one left over
+      // from a previous mount has to be gone before this one is configured.
+      const topic = `doc:${docId}`;
+      const stale = client.getChannels().find(channel => channel.topic === `realtime:${topic}`);
+      if (stale) await client.removeChannel(stale);
+      if (closed) return;
+      const open = async (payload: unknown) => openLiveFrame(key!, ownerId, docId, String((payload as { d?: unknown } | null)?.d));
+      liveChannel = client.channel(topic, { config: { private: true, broadcast: { self: false } } })
+        .on('broadcast', { event: 'u' }, message => { void open(message.payload).then(data => { if (!closed) current.applyLive(data); }).catch(() => undefined); })
+        .on('broadcast', { event: 'ink' }, message => {
+          void open(message.payload).then(data => { if (!closed) receiveInk(JSON.parse(new TextDecoder().decode(data)) as InkFrame); }).catch(() => undefined);
+        })
+        .subscribe(status => { if (!closed) { liveReady = status === 'SUBSCRIBED'; setLive(liveReady); } });
+    });
 
     const wake = () => { if (!closed && document.visibilityState === 'visible') void current.sync(); };
     const channel = client.channel(`doc-versions:${docId}:${++subscriptions}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'doc_versions', filter: `doc_id=eq.${docId}` }, wake)
       .subscribe(status => { if (!closed) { connected = status === 'SUBSCRIBED'; if (connected) wake(); } });
-    const timer = window.setInterval(() => { if (!connected) wake(); }, POLL_MS);
+    const timer = window.setInterval(() => {
+      if (!connected) wake();
+      // A device that stopped mid-stroke must not leave its unfinished line on screen.
+      setRemoteDrafts(drafts => {
+        const kept = Object.fromEntries(Object.entries(drafts).filter(([, stroke]) => Date.now() - stroke.at < DRAFT_TTL_MS));
+        return Object.keys(kept).length === Object.keys(drafts).length ? drafts : kept;
+      });
+    }, POLL_MS);
     window.addEventListener('focus', wake);
     window.addEventListener('online', wake);
     window.addEventListener('resize', fit);
@@ -118,6 +205,10 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
 
     return () => {
       closed = true;
+      liveReady = false;
+      sendInk.current = () => undefined;
+      if (outTimer !== undefined) clearTimeout(outTimer);
+      if (liveChannel) void client.removeChannel(liveChannel);
       clearInterval(timer);
       window.removeEventListener('focus', wake);
       window.removeEventListener('online', wake);
@@ -167,9 +258,9 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
     else if (event.pointerType === 'touch' && pencilSeen.current) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    if (tool === 'erase') { drawing.current = { pointer: event.pointerId, stroke: { id: '', color, width: 0, points: [] }, pressure: 0, samples: 0 }; erase(event); return; }
+    if (tool === 'erase') { drawing.current = { pointer: event.pointerId, stroke: { id: '', color, width: 0, points: [] }, pressure: 0, samples: 0, sent: 0 }; erase(event); return; }
     const stroke: Stroke = { id: crypto.randomUUID(), color, width: 2.5, points: position(event) };
-    drawing.current = { pointer: event.pointerId, stroke, pressure: event.pressure || 0.5, samples: 1 };
+    drawing.current = { pointer: event.pointerId, stroke, pressure: event.pressure || 0.5, samples: 1, sent: 0 };
     setDraft({ ...stroke });
   }
 
@@ -190,17 +281,27 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       active.samples++;
     }
     setDraft({ ...active.stroke, points: [...active.stroke.points] });
+    // Other devices watch the line grow; only the points added since the last frame are sent.
+    active.timer ??= window.setTimeout(() => {
+      active.timer = undefined;
+      if (drawing.current !== active) return;
+      const { id, color: ink, width, points } = active.stroke;
+      sendInk.current({ id, color: ink, width, from: active.sent, points: points.slice(active.sent) });
+      active.sent = points.length;
+    }, LIVE_MS);
   }
 
   function up(event: ReactPointerEvent<HTMLDivElement>) {
     const active = drawing.current;
     if (!active || active.pointer !== event.pointerId) return;
     drawing.current = null;
+    if (active.timer !== undefined) clearTimeout(active.timer);
     setDraft(null);
     if (tool === 'erase' || !session.current) return;
     // Apple Pencil pressure sets the line weight; mouse and finger report a constant.
     const pressure = active.pressure / active.samples;
     session.current.strokes.push([{ ...active.stroke, width: Math.round((1.2 + pressure * 3.6) * 10) / 10 }]);
+    sendInk.current({ id: active.stroke.id, color: active.stroke.color, width: active.stroke.width, from: 0, points: [], done: true });
   }
 
   const drawingMode = tool !== 'type' && inkVisible;
@@ -208,7 +309,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
     <div className="doc-toolbar">
       <button type="button" className="inbox-refresh" onClick={onClose}>목록으로</button>
       <strong className="doc-title">{state.title}</strong>
-      <span className="hint" role="status">{state.status === 'loading' ? '불러오는 중…' : state.saving ? '저장 중…' : '저장됨'}</span>
+      <span className="hint" role="status" data-live={live}>{state.status === 'loading' ? '불러오는 중…' : state.saving ? '저장 중…' : '저장됨'}{state.status === 'ready' && (live ? ' · 실시간' : ' · 실시간 연결 중')}</span>
     </div>
     <div className="doc-toolbar" role="toolbar" aria-label="편집 도구">
       <button type="button" className="inbox-refresh" aria-pressed={tool === 'type'} onClick={() => setTool('type')}>글</button>
@@ -229,6 +330,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
         onCompositionEnd={() => { typed(); session.current?.hold(false); }} />
       {inkVisible && <svg className="doc-ink" width={size.width} height={size.height} data-strokes={strokes.length} aria-label="펜 필기">
         {strokes.map(stroke => <path key={stroke.id} data-stroke={stroke.id} d={pathOf(stroke.points)} stroke={stroke.color} strokeWidth={stroke.width} />)}
+        {Object.values(remoteDrafts).map(stroke => <path key={stroke.id} data-live d={pathOf(stroke.points)} stroke={stroke.color} strokeWidth={stroke.width} />)}
         {draft && <path d={pathOf(draft.points)} stroke={draft.color} strokeWidth={draft.width} />}
       </svg>}
     </div>

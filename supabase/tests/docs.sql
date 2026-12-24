@@ -75,6 +75,12 @@ begin
     perform 1 from public.docs;
     raise exception 'direct read of documents allowed';
   exception when insufficient_privilege then null; end;
+  -- Only the owner may use the document's live channel, and only by its exact name.
+  if not public.can_use_doc_channel('doc:' || doc::text) then raise exception 'owner refused on the live channel'; end if;
+  if public.can_use_doc_channel('doc:' || gen_random_uuid()::text) or public.can_use_doc_channel(doc::text)
+     or public.can_use_doc_channel(null) then
+    raise exception 'live channel open under another name';
+  end if;
   perform public.rename_doc(doc, repeat('N', 40));
   if public.list_docs()->0->>'enc_meta' <> repeat('N', 40) then raise exception 'rename not stored'; end if;
 
@@ -82,6 +88,7 @@ begin
   perform set_config('request.jwt.claim.sub', 'a0000000-0000-4000-8000-000000000002', true);
   if jsonb_array_length(public.list_docs()) <> 0 then raise exception 'cross-account list'; end if;
   if exists (select 1 from public.doc_versions) then raise exception 'cross-account version row visible'; end if;
+  if public.can_use_doc_channel('doc:' || doc::text) then raise exception 'cross-account live channel'; end if;
   begin perform public.get_doc_updates(doc); raise exception 'cross-account read';
   exception when no_data_found then if sqlerrm <> 'NOT_FOUND' then raise; end if; end;
   begin perform public.append_doc_update(doc, repeat('A', 40)); raise exception 'cross-account append';
@@ -98,6 +105,7 @@ begin
   perform public.delete_doc(doc);
   perform public.delete_doc(doc);
   if jsonb_array_length(public.list_docs()) <> 0 then raise exception 'deleted document still listed'; end if;
+  if public.can_use_doc_channel('doc:' || doc::text) then raise exception 'live channel survives deletion'; end if;
   begin perform public.get_doc_updates(doc); raise exception 'deleted document readable';
   exception when no_data_found then null; end;
 end $$;
@@ -106,6 +114,10 @@ do $$
 begin
   if exists (select 1 from public.doc_updates) then raise exception 'changes survived deletion'; end if;
   if exists (select 1 from public.docs where enc_key is not null or enc_meta is not null) then raise exception 'key survived deletion'; end if;
+  if (select count(*) from pg_policies where schemaname = 'realtime' and tablename = 'messages'
+        and policyname in ('dtsync_doc_live_read', 'dtsync_doc_live_write')) <> 2 then
+    raise exception 'live channel policies are missing';
+  end if;
 end $$;
 
 -- A document that has grown past the stored limit refuses changes until compacted.

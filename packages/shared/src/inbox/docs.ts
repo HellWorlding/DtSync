@@ -33,7 +33,7 @@ export interface OpenedDoc {
   updates: DocUpdate[];
 }
 
-type DocPart = 'doc-key' | 'doc-meta' | 'doc-update';
+type DocPart = 'doc-key' | 'doc-meta' | 'doc-update' | 'doc-live';
 
 function context(ownerId: string, docId: string, part: DocPart): string {
   return `dtsync:v1:${ownerId}:${docId}:${part}`;
@@ -152,6 +152,16 @@ export async function compactDoc(client: SupabaseClient, key: CryptoKey, ownerId
     p_id: id, p_upto_seq: uptoSeq, p_enc_snapshot: toBase64(await sealBytes(key, snapshot, context(ownerId, id, 'doc-update'))),
   });
   if (error) throw error;
+}
+
+// Frames relayed between devices while editing. They are never stored, and carry
+// their own context so one cannot be replayed as a stored change.
+export async function sealLiveFrame(key: CryptoKey, ownerId: string, id: string, data: Uint8Array<ArrayBuffer>): Promise<string> {
+  return toBase64(await sealBytes(key, data, context(ownerId, id, 'doc-live')));
+}
+
+export async function openLiveFrame(key: CryptoKey, ownerId: string, id: string, envelope: string): Promise<Uint8Array<ArrayBuffer>> {
+  return openBytes(key, fromBase64(envelope), context(ownerId, id, 'doc-live'));
 }
 
 export async function renameDoc(client: SupabaseClient, key: CryptoKey, ownerId: string, id: string, title: string): Promise<void> {

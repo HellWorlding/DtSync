@@ -90,9 +90,28 @@ test('두 기기가 한 문서에 동시에 글을 쓰고 펜으로 필기한다
     return a === b && a.includes('맥 추가') && a.includes('아이패드에서 쓴 줄') && a.includes('맥에서 쓴 줄 😀');
   }, { timeout: 20_000 }).toBe(true);
 
-  // Pen: a stroke drawn on one device shows on the other.
+  // Typing is relayed over the socket as it happens, well before the saved path would deliver it.
+  for (const page of [mac, pad]) await expect(page.locator('.doc-toolbar [role="status"]')).toHaveAttribute('data-live', 'true', { timeout: 15_000 });
+  await mac.waitForTimeout(500);
+  const settled = await mac.getByLabel('문서 내용').inputValue();
+  await caretTo(pad, 'end');
+  const typedAt = Date.now();
+  await pad.getByLabel('문서 내용').pressSequentially('Z');
+  await expect(mac.getByLabel('문서 내용')).toHaveValue(`${settled}Z`, { timeout: 10_000 });
+  console.log(`typed character shown on the other device after ${Date.now() - typedAt} ms`);
+
+  // Pen: the line is visible on the other device while it is still being drawn.
   await pad.getByRole('button', { name: '펜', exact: true }).click();
-  await draw(pad, [60, 120], [260, 200]);
+  const box = (await pad.locator('.doc-surface').boundingBox())!;
+  await pad.mouse.move(box.x + 60, box.y + 120);
+  await pad.mouse.down();
+  await pad.mouse.move(box.x + 160, box.y + 160, { steps: 10 });
+  await expect(mac.locator('.doc-ink path[data-live]')).toHaveCount(1, { timeout: 10_000 });
+  await expect(mac.locator('.doc-ink')).toHaveAttribute('data-strokes', '0');
+  await pad.mouse.move(box.x + 260, box.y + 200, { steps: 10 });
+  await pad.mouse.up();
+  await expect(mac.locator('.doc-ink')).toHaveAttribute('data-strokes', '1', { timeout: 15_000 });
+  await expect(mac.locator('.doc-ink path[data-live]')).toHaveCount(0);
   await expect(pad.locator('.doc-ink')).toHaveAttribute('data-strokes', '1');
   await expect(mac.locator('.doc-ink')).toHaveAttribute('data-strokes', '1', { timeout: 15_000 });
   await mac.getByRole('button', { name: '펜 색 빨강' }).click();
