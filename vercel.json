@@ -10,6 +10,14 @@
       "**": false
     }
   },
+  "redirects": [
+    {
+      "source": "/(.*)",
+      "has": [{ "type": "host", "value": "www.dtsync.site" }],
+      "destination": "https://dtsync.site/$1",
+      "permanent": true
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
