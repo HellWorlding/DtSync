@@ -90,6 +90,12 @@ try {
   assert.ok(!sealed.enc_meta.includes('npm') && !sealed.enc_body.includes('npm'));
   assert.equal(await lib.openText(reopened, sealed.enc_body, lib.itemContext(owner, request, 'body')), body);
   assert.deepEqual(await lib.openMeta(reopened, owner, request, sealed.enc_meta), { title: '  한글 😀', preview: body, source_label: '맥북' });
+  // A typed title replaces the first line; a blank one falls back to it.
+  const titled = await lib.sealTextItem(key, owner, request, body, '맥북', '  배포\n메모  ' + '가'.repeat(100));
+  const titledMeta = await lib.openMeta(reopened, owner, request, titled.enc_meta);
+  assert.equal(titledMeta.title, ('배포 메모 ' + '가'.repeat(100)).slice(0, 80));
+  assert.equal(titledMeta.preview, body);
+  assert.equal((await lib.openMeta(reopened, owner, request, (await lib.sealTextItem(key, owner, request, body, '맥북', '   ')).enc_meta)).title, '  한글 😀');
   await fails(lib.openText(key, sealed.enc_body, lib.itemContext(owner, request, 'meta')), 'DECRYPT_FAILED');
   await fails(lib.openText(key, sealed.enc_body, lib.itemContext(owner, '10000000-0000-4000-8000-000000000002', 'body')), 'DECRYPT_FAILED');
   await fails(lib.openText(key, sealed.enc_body, lib.itemContext(other, request, 'body')), 'DECRYPT_FAILED');

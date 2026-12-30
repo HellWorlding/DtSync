@@ -17,6 +17,7 @@ try {
     `export { createAccountKey, MIN_KDF_ITERATIONS } from '${root}/packages/shared/src/inbox/crypto';`,
     `export * as Y from 'yjs';`,
     `export * from '${root}/apps/web/src/docs/docSession';`,
+    `export * from '${root}/apps/web/src/docs/fromText';`,
   ].join('\n'));
   const output = join(dir, 'bundle.mjs');
   await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile: output, logLevel: 'silent', nodePaths: [join(root, 'node_modules')] });
@@ -251,6 +252,22 @@ try {
   assert.equal(lib.shiftIndex(5, [{ retain: 1 }, { delete: 2 }]), 3);
   assert.equal(lib.shiftIndex(5, [{ retain: 3 }, { delete: 10 }]), 3);
   for (const session of [one, two, three]) session.dispose();
+
+  // An inbox text becomes a document; a retry after a lost response makes no second
+  // document and does not double the text.
+  const source = '첫 줄 😀\n\tnpm run dev\n';
+  const seeded = await lib.prepareDocFromText(accountKey, owner, '   ', source);
+  const docsBefore = store.size;
+  const seededId = await lib.saveDocFromText(client, owner, seeded);
+  assert.equal(await lib.saveDocFromText(client, owner, seeded), seededId);
+  assert.equal(store.size, docsBefore + 1);
+  const reopenedSeed = await lib.openDoc(client, accountKey, owner, seededId);
+  const rebuilt = new Y.Doc();
+  for (const row of reopenedSeed.updates) Y.applyUpdate(rebuilt, row.data);
+  assert.equal(rebuilt.getText('body').toString(), source);
+  assert.equal((await lib.listDocs(client, accountKey, owner)).find(doc => doc.id === seededId).title, '제목 없음');
+  assert.ok(!wire.some(sent => sent.includes('npm run dev')));
+  console.log('PASS: an inbox text becomes an editable document once, with its text intact and sealed');
 
   console.log('PASS: relayed changes apply at once, wait during composition, repeat harmlessly and cannot be replayed elsewhere');
   console.log('PASS: the editing session batches typing, protects text being composed, compacts, and resends after failures');

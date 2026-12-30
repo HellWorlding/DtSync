@@ -21,6 +21,15 @@ case "$api" in
   *) echo "Refusing to continue: Supabase is not the local stack ($api)"; exit 1 ;;
 esac
 
+# Auth settings are read when the stack starts. A stack started before invite-only
+# sign-up was configured still refuses every sign-up, so it is restarted once.
+publishable=$(supabase status -o json 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);console.log(j.PUBLISHABLE_KEY||j.ANON_KEY||'')})")
+if curl -fsS "$api/auth/v1/settings" -H "apikey: $publishable" | grep -q '"disable_signup":true'; then
+  step "Restart the local stack to load the current auth settings"
+  supabase stop
+  supabase start
+fi
+
 if [ "${1:-}" != "--keep-db" ]; then
   step "Reset the local database and apply all migrations"
   supabase db reset

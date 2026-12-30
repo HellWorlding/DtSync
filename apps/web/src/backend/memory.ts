@@ -139,6 +139,9 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
   const objects = new Map<string, { bytes: Uint8Array<ArrayBuffer>; created_at: number }>();
   const partials = new Map<string, PartialUpload>();
   const docs = new Map<string, DocRow>();
+  const admins = new Set<string>();
+  const invites: Array<{ id: string; hash: string; created_by: string; email_rule: string | null; max_uses: number;
+    used_count: number; expires_at: number; revoked_at: number | null; created_at: number }> = [];
   const devices = new Set<Device>();
   const watchers = new Set<Watcher>();
   const relays = new Set<Relay>();
@@ -216,7 +219,50 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
 
   // --- Server functions --------------------------------------------------------
   type Args = Record<string, unknown>;
+  const requireAdmin = (actor: string | null): string => {
+    if (!actor) fail('AUTH_REQUIRED', '28000');
+    if (!admins.has(actor!)) fail('FORBIDDEN', '42501');
+    return actor!;
+  };
+  const EMAIL_RULE = /^[^@\s]*@[^@\s]+\.[^@\s]+$/;
   const functions: Record<string, (actor: string | null, args: Args) => unknown> = {
+    is_admin(actor) {
+      return actor !== null && admins.has(actor);
+    },
+    create_invite(actor, args) {
+      const admin = requireAdmin(actor);
+      const hash = args.p_code_hash, uses = args.p_max_uses, seconds = args.p_expires_in_seconds;
+      const rule = typeof args.p_email_rule === 'string' && args.p_email_rule.trim() !== '' ? args.p_email_rule.trim().toLowerCase() : null;
+      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)
+          || typeof uses !== 'number' || !Number.isInteger(uses) || uses < 1 || uses > 100
+          || typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 600 || seconds > 7776000
+          || (rule !== null && (rule.length < 4 || rule.length > 254 || !EMAIL_RULE.test(rule)))) {
+        fail('INVALID_INVITE', '22023');
+      }
+      const existing = invites.find(invite => invite.hash === hash);
+      if (existing) {
+        if (existing.created_by !== admin || existing.max_uses !== uses || existing.email_rule !== rule) fail('INVALID_INVITE', '22023');
+        return { id: existing.id, expires_at: iso(existing.expires_at) };
+      }
+      if (invites.length >= 500) fail('QUOTA_EXCEEDED', 'P0001');
+      const invite = { id: crypto.randomUUID(), hash: hash as string, created_by: admin, email_rule: rule, max_uses: uses as number,
+        used_count: 0, expires_at: now + (seconds as number) * 1000, revoked_at: null, created_at: now };
+      invites.push(invite);
+      return { id: invite.id, expires_at: iso(invite.expires_at) };
+    },
+    list_invites(actor) {
+      requireAdmin(actor);
+      return [...invites].sort((a, b) => b.created_at - a.created_at).slice(0, 200).map(invite => ({
+        id: invite.id, email_rule: invite.email_rule, max_uses: invite.max_uses, used_count: invite.used_count,
+        expires_at: iso(invite.expires_at), revoked_at: iso(invite.revoked_at), created_at: iso(invite.created_at) }));
+    },
+    revoke_invite(actor, args) {
+      requireAdmin(actor);
+      const invite = invites.find(candidate => candidate.id === requireUuid(args.p_id));
+      if (!invite) fail('NOT_FOUND', 'P0002');
+      invite!.revoked_at ??= now;
+      return { id: invite!.id };
+    },
     get_account_key(actor) {
       if (!actor) fail('AUTH_REQUIRED', '28000');
       const stored = accountKeys.get(actor!);
@@ -556,6 +602,31 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
         return true;
       },
 
+      async signUp(email: string, password: string, inviteCode: string) {
+        const address = email.trim().toLowerCase();
+        // As the auth service does: an existing address is refused before any code is looked at.
+        if ([...accounts.values()].some(account => account.email.toLowerCase() === address)) return 'rejected';
+        if (!/^[A-Za-z0-9_-]{43}$/.test(inviteCode)) return 'invite';
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(inviteCode)));
+        const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+        // Checked and counted without yielding, so two sign-ups cannot share the last use.
+        const invite = invites.find(candidate => candidate.hash === hash && candidate.revoked_at === null
+          && candidate.expires_at > now && candidate.used_count < candidate.max_uses
+          && (candidate.email_rule === null
+            || (candidate.email_rule.startsWith('@') ? address.endsWith(candidate.email_rule) : address === candidate.email_rule)));
+        if (!invite) return 'invite';
+        if ([...accounts.values()].some(account => account.email.toLowerCase() === address)) return 'rejected';
+        invite.used_count++;
+        if (password.length < 12) return 'rejected';
+        const id = crypto.randomUUID();
+        accounts.set(id, { email, password });
+        revisions.set(id, 0);
+        leaveChannels(device);
+        device.userId = id;
+        announce(device);
+        return 'ok';
+      },
+
       async signOut(everywhere = false) {
         const userId = device.userId;
         for (const target of devices) {
@@ -688,6 +759,8 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
       revisions.set(id, 0);
       return id;
     },
+    // What an operator does once, directly in the database.
+    makeAdmin(userId: string) { admins.add(userId); },
     now: () => now,
     setNow(time: number) { now = time; },
     advance(milliseconds: number) { now += milliseconds; },

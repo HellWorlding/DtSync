@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Backend } from '../../../../packages/shared/src/inbox/backend';
 import { deleteItem, describeError, getText, sealTextItem, sendText, type ItemLifetime, type SealedText } from '../../../../packages/shared/src/inbox/text';
 import { describeFileError, downloadFile } from '../../../../packages/shared/src/inbox/files';
+import { prepareDocFromText, saveDocFromText, type SeededDoc } from '../docs/fromText';
 import { FileComposer } from '../files/FileComposer';
 import { useInbox } from './useInbox';
 import './inbox.css';
@@ -17,8 +18,9 @@ function describeExpiry(expiresAt: string): string {
   return `${sameDay ? time : `${when.toLocaleDateString()} ${time}`}에 자동 삭제`;
 }
 
-export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Backend; cryptoKey: CryptoKey; sourceLabel: string | null; ownerId: string }) {
+export function Inbox({ client, cryptoKey, sourceLabel, ownerId, onOpenDoc }: { client: Backend; cryptoKey: CryptoKey; sourceLabel: string | null; ownerId: string; onOpenDoc?: (docId: string) => void }) {
   const [body, setBody] = useState('');
+  const [title, setTitle] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -26,8 +28,10 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Bac
   const [fallback, setFallback] = useState<{ id: string; body: string } | null>(null);
   const [lifetime, setLifetime] = useState<ItemLifetime>(null);
   const [now, setNow] = useState(() => Date.now());
-  const request = useRef<{ id: string; body: string; lifetime: ItemLifetime; sealed: SealedText | null } | null>(null);
+  const request = useRef<{ id: string; body: string; title: string; lifetime: ItemLifetime; sealed: SealedText | null } | null>(null);
   const inFlight = useRef(false);
+  const seeded = useRef(new Map<string, SeededDoc>());
+  const [converting, setConverting] = useState<string | null>(null);
   const mounted = useRef(true);
   const pdfWindows = useRef(new Map<Window, { url?: string; timer?: number }>());
 
@@ -72,8 +76,8 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Bac
       return;
     }
     // The lifetime is fixed when the request is created; a retry sends the same one.
-    if (!request.current || request.current.body !== body || request.current.lifetime !== lifetime) {
-      request.current = { id: crypto.randomUUID(), body, lifetime, sealed: null };
+    if (!request.current || request.current.body !== body || request.current.title !== title || request.current.lifetime !== lifetime) {
+      request.current = { id: crypto.randomUUID(), body, title, lifetime, sealed: null };
     }
     const current = request.current;
     inFlight.current = true;
@@ -82,10 +86,11 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Bac
     setNotice('');
     try {
       // A retry must send the same envelopes, so they are sealed once per request.
-      current.sealed ??= await sealTextItem(cryptoKey, ownerId, current.id, current.body, sourceLabel);
+      current.sealed ??= await sealTextItem(cryptoKey, ownerId, current.id, current.body, sourceLabel, current.title);
       await sendText(client, current.id, current.sealed, ownerId, current.lifetime);
       if (!mounted.current) return;
       setBody('');
+      setTitle('');
       request.current = null;
       setNotice('저장했습니다.');
       await refresh();
@@ -130,6 +135,28 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Bac
       else setFallback({ id, body: text });
     } catch (reason) {
       if (mounted.current) setError(describeError(reason));
+    }
+  }
+
+  // The item stays as it is; its text becomes the starting point of a document
+  // that every device can edit at the same time.
+  async function editAsDoc(id: string, title: string) {
+    if (converting) return;
+    setError('');
+    setConverting(id);
+    try {
+      let ready = seeded.current.get(id);
+      if (!ready) {
+        ready = await prepareDocFromText(cryptoKey, ownerId, title, await getText(client, cryptoKey, ownerId, id));
+        seeded.current.set(id, ready);
+      }
+      const docId = await saveDocFromText(client, ownerId, ready);
+      seeded.current.delete(id);
+      if (mounted.current) onOpenDoc?.(docId);
+    } catch (reason) {
+      if (mounted.current) setError(describeError(reason));
+    } finally {
+      if (mounted.current) setConverting(null);
     }
   }
 
@@ -217,6 +244,9 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Bac
       <p className="hint">비밀번호나 환경 설정처럼 오래 두면 안 되는 내용에 씁니다. 다음에 보내는 글이나 파일 하나에 적용됩니다.</p>
     </div>
     <FileComposer client={client} cryptoKey={cryptoKey} sourceLabel={sourceLabel} ownerId={ownerId} lifetime={lifetime} onSaved={refresh}><form className="inbox-composer" onSubmit={submit}>
+      <label htmlFor="inbox-title">제목 (선택)</label>
+      <input id="inbox-title" type="text" value={title} disabled={sending} maxLength={80} autoComplete="off" placeholder="비워 두면 첫 줄이 제목이 됩니다."
+        onChange={event => { request.current = null; setTitle(event.target.value); setNotice(''); }} />
       <label htmlFor="inbox-text">텍스트 보내기</label>
       <textarea id="inbox-text" value={body} disabled={sending} placeholder="텍스트나 코드를 붙여넣으세요."
         onChange={event => { request.current = null; setBody(event.target.value); setNotice(''); }} />
@@ -244,6 +274,7 @@ export function Inbox({ client, cryptoKey, sourceLabel, ownerId }: { client: Bac
         </div>}
         {!item.unreadable && item.kind === 'text' && <div className="item-actions">
           <button type="button" onClick={() => void copy(item.id)}>복사</button>
+          {onOpenDoc && <button type="button" disabled={converting !== null} onClick={() => void editAsDoc(item.id, item.title)}>{converting === item.id ? '문서 만드는 중…' : '문서로 편집'}</button>}
           <button type="button" onClick={() => void remove(item.id)}>삭제</button>
         </div>}
         {!item.unreadable && item.kind === 'file' && <div className="item-actions">

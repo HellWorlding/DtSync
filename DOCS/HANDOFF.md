@@ -8,6 +8,19 @@
 - **같은 계정의 공용 인박스로 한다.** 기기별 수신함이나 수신 기기 선택은 만들지 않는다. 현재 구현과 같다.
 - 우선 용도는 두 가지다. 개발 중 다른 PC로 원문·파일·이미지를 보내는 것, 프린트방 같은 공용 PC에서 PDF 등을 안전하게 열어 인쇄하는 것.
 
+## 재개 지점 (2026-12-30 기준, 운영 배포 진행 중)
+
+운영 환경이 떠 있다. 웹은 Vercel 프로젝트 `dt-sync`(`https://dt-sync.vercel.app`), 백엔드는 Supabase 호스팅 프로젝트(ref `xsfomyuiifjzlgccebxz`, 서울, 무료 요금제)다. 배포는 사용자가 `vercel deploy --prod`로 직접 한다. Git 연결은 하지 않았다.
+
+- 끝난 것: 마이그레이션 001~019 적용, 가입 차단 확인, 사용자 1명 생성, Vercel 환경 변수 2개(공개 값), 배포 2회. 사용자가 운영에서 로그인·암호화 문구 설정·텍스트 전송을 직접 확인했다. 밖에서 보안 헤더·CSP·번들에 비밀 키 없음도 확인했다.
+- 이번에 추가한 것(미커밋): 텍스트의 선택 제목 칸, 인박스 텍스트를 문서로 여는 `문서로 편집`(`apps/web/src/docs/fromText.ts`). `npm run check` 31개 통과, 브라우저 테스트는 다시 돌리지 않았다.
+- 다음 단계: (1) 도메인은 프로젝트 `dt-sync`에 연결했다(DNS 미설정) (2) 가비아 DNS에 A `@` → `216.198.79.1`, CNAME `www` → `cc52f3e4bbd97a50.vercel-dns-017.com.` (3) Supabase Site URL을 `https://dtsync.site`로 (4) 새 주소에서 로그인·문서 실시간 확인.
+- 초대제 가입: 마이그레이션 `020_invites`, `supabase/tests/invites.sql`, `packages/shared/src/inbox/invites.ts`, `apps/web/src/auth/Invites.tsx`, 가입 화면, `apps/web/e2e/invite.spec.ts`. `Backend`에 `signUp`이 추가됐다. 사용자가 `npm run verify`를 돌려 SQL 테스트와 e2e 9개 중 8개가 통과했고, 실패한 1개(짧은 비밀번호 안내)를 고친 뒤 `npm run test:e2e -- invite` 2개가 통과했다. 고친 뒤 전체를 다시 돌리지는 않았다. 운영에는 2026-12-30에 적용했다: `020` 적용, 관리자 1명 지정, Before User Created 훅 연결, 가입 허용 켬, 확인 메일 끔. 밖에서 코드 없는 가입과 가짜 코드 가입이 `INVITE_INVALID`(403)로 거절되는 것을 확인했다. 웹앱 재배포와 운영에서의 실제 초대 가입은 아직이다.
+- 운영 대시보드의 인증 설정은 프로젝트 소유 계정으로만 바꿀 수 있다(Developer 역할은 화면이 잠긴다).
+- 로컬 스택 주의: `supabase link`가 `supabase/.temp/rest-version`에 `v17.2`를 적어 로컬 시작이 이미지 없음으로 실패했다. 파일을 `rest-version.linked`로 옮겨 해결했다. 다시 link하면 재발할 수 있다. CLI는 3.6.0(최신 3.8.0).
+- 운영에서 확인 못 한 것: 문서 실시간 중계(마이그레이션 016 정책), 정리 작업(Edge Function 배포와 일정), 실제 기기(iPad·Windows·프린트방).
+- 그 뒤 기능: 다른 계정과 문서 공유, 비밀번호 하나로 로그인.
+
 ## 재개 지점 (2026-12-25 저녁 기준)
 
 **배포 대상이 정해졌다: Supabase 호스팅, 사용자가 새로 만든 두 번째 계정의 무료 프로젝트.** NHN 직접 운영, RDS, Cloudflare, 직접 만든 서버(Kotlin·TypeScript), 집 서버를 차례로 검토했으나 "지금 써먹고, 빠르고, 안정적"이라는 기준과 크레딧 20만 원(NHN에서 Supabase 묶음 전체는 두 달 반)에 맞지 않아 접었다. `DOCS/NHN.md`와 `deploy/nhn/`은 참고용으로 남긴다.

@@ -12,12 +12,12 @@ function describe(error: unknown): string {
 }
 
 // Documents that every device of the account can edit at the same time.
-export function DocsPanel({ client, accountKey, ownerId }: { client: Backend; accountKey: CryptoKey; ownerId: string }) {
+export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }: { client: Backend; accountKey: CryptoKey; ownerId: string; initialOpenId?: string | null }) {
   const [docs, setDocs] = useState<DocSummary[] | null>(null);
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(initialOpenId);
   const prepared = useRef<{ title: string; doc: NewDoc } | null>(null);
   const mounted = useRef(true);
 

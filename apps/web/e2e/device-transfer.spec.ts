@@ -28,14 +28,14 @@ async function createUser(): Promise<{ id: string; email: string; password: stri
   return { id, email, password };
 }
 
-test('공개 가입은 막혀 있다', async () => {
+test('초대 코드 없는 공개 가입은 막혀 있다', async () => {
   const response = await fetch(`${api}/auth/v1/signup`, {
     method: 'POST', headers: { apikey: process.env.DTSYNC_E2E_PUBLISHABLE!, 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: `e2e-signup-${randomUUID()}@example.test`, password: randomBytes(18).toString('base64url') }),
   });
   const body = await response.text();
   expect(response.ok, `signup must be refused, got ${response.status}`).toBe(false);
-  expect(body).toContain('signup_disabled');
+  expect(body).toContain('INVITE_INVALID');
 });
 
 async function storedRows(ownerId: string): Promise<Array<Record<string, unknown>>> {

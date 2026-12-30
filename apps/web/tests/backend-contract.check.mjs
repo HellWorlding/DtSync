@@ -14,7 +14,7 @@ const ERROR_NAMES = [
   'AUTH_REQUIRED', 'UNAUTHENTICATED', 'ACCOUNT_CHANGED', 'REQUEST_CONFLICT', 'INVALID_ENVELOPE', 'BODY_TOO_LARGE',
   'INVALID_FILE', 'INVALID_EXPIRY', 'UPLOAD_INCOMPLETE', 'SIZE_MISMATCH', 'NOT_FOUND', 'QUOTA_EXCEEDED',
   'INVALID_ACCOUNT_KEY', 'KEY_CHANGED_ELSEWHERE', 'UPDATE_TOO_LARGE', 'COMPACTION_REQUIRED', 'INVALID_SEQUENCE',
-  'INVALID_LIMIT', 'INVALID_CURSOR',
+  'INVALID_LIMIT', 'INVALID_CURSOR', 'FORBIDDEN', 'INVALID_INVITE',
 ];
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -543,6 +543,117 @@ export async function runContract(lib, makeEnv) {
   windowsWatch.close();
   console.log('PASS cleanup: a deleted document loses its key and history and closes its channel; signing out everywhere ends the other device\'s session');
 
+  // --- Invite-only sign-up -----------------------------------------------------------
+  {
+    const club = await makeEnv();
+    const adminId = club.createAccount('admin@example.test', 'login-password-admin');
+    club.createAccount('member@example.test', 'login-password-member');
+    club.makeAdmin(adminId);
+    const admin = spy(club.device());
+    const member = spy(club.device());
+    const guest = spy(club.device());
+    const guestTwo = spy(club.device());
+    await admin.signIn('admin@example.test', 'login-password-admin');
+    await member.signIn('member@example.test', 'login-password-member');
+
+    // Only an administrator sees, issues or withdraws invites.
+    assert.equal(await lib.isAdmin(member), false);
+    assert.equal(await lib.isAdmin(admin), true);
+    const single = await lib.prepareInvite({ maxUses: 1, lifetime: 86400, emailRule: '' });
+    assert.match(single.code, lib.INVITE_CODE_PATTERN);
+    assert.match(single.hash, /^[0-9a-f]{64}$/);
+    assert.notEqual((await lib.prepareInvite({ maxUses: 1, lifetime: 86400, emailRule: '' })).code, single.code);
+    await rejects(lib.createInvite(member, single), 'FORBIDDEN');
+    await rejects(lib.listInvites(member), 'FORBIDDEN');
+    await rejects(lib.createInvite(guest, single), 'AUTH_REQUIRED');
+
+    // A lost response is retried with the same invite; nothing is issued twice.
+    club.loseNextResponse('create_invite');
+    await rejects(lib.createInvite(admin, single), 'NETWORK_ERROR');
+    const issued = await lib.createInvite(admin, single);
+    assert.equal((await lib.createInvite(admin, single)).id, issued.id);
+    assert.equal((await lib.listInvites(admin)).length, 1);
+    await rejects(lib.createInvite(admin, { ...single, terms: { ...single.terms, maxUses: 3 } }), 'INVALID_INVITE');
+    for (const bad of [{ hash: 'abc' }, { hash: single.hash.toUpperCase() }, { terms: { maxUses: 0, lifetime: 86400, emailRule: '' } },
+      { terms: { maxUses: 101, lifetime: 86400, emailRule: '' } }, { terms: { maxUses: 1, lifetime: 60, emailRule: '' } },
+      { terms: { maxUses: 1, lifetime: 86400, emailRule: 'nonsense' } }]) {
+      const fresh = await lib.prepareInvite({ maxUses: 1, lifetime: 86400, emailRule: '' });
+      await rejects(lib.createInvite(admin, { ...fresh, ...bad }), 'INVALID_INVITE');
+    }
+    // The server is given a fingerprint, never the code.
+    assert.ok(!admin.calls.some(call => JSON.stringify(call.args ?? {}).includes(single.code)));
+    assert.ok(!JSON.stringify(await lib.listInvites(admin)).includes(single.hash));
+
+    // Without a valid code no account is made, and every refusal reads the same.
+    const unknown = await lib.prepareInvite({ maxUses: 1, lifetime: 86400, emailRule: '' });
+    assert.equal(await guest.signUp('new@example.test', 'a-long-password', unknown.code), 'invite');
+    assert.equal(await guest.signUp('new@example.test', 'a-long-password', 'short'), 'invite');
+    assert.equal(await guest.signUp('new@example.test', 'a-long-password', ''), 'invite');
+    assert.equal(await guest.session(), null);
+    assert.equal(await guest.signIn('new@example.test', 'a-long-password'), false);
+    // An address that already has an account is refused without spending the code.
+    assert.equal(await guest.signUp('member@example.test', 'a-long-password', single.code), 'rejected');
+    assert.equal((await lib.listInvites(admin))[0].used_count, 0);
+
+    // One code admits one account, even when two devices use it at the same moment.
+    const outcomes = await Promise.all([
+      guest.signUp('new@example.test', 'a-long-password', single.code),
+      guestTwo.signUp('other@example.test', 'another-long-password', single.code),
+    ]);
+    assert.deepEqual([...outcomes].sort(), ['invite', 'ok']);
+    const joined = outcomes[0] === 'ok' ? guest : guestTwo;
+    const session = await joined.session();
+    assert.ok(session && session.userId);
+    assert.equal(await lib.isAdmin(joined), false);
+    assert.equal((await joined.rpc('get_account_key')).data, null);
+    const [spent] = await lib.listInvites(admin);
+    assert.equal(spent.used_count, 1);
+    assert.equal(lib.inviteState(spent, Date.parse(spent.created_at)), 'used');
+
+    // Terms: a number of uses, one address, one domain, a lifetime, and withdrawal.
+    const visitor = () => spy(club.device());
+    const pair = await lib.prepareInvite({ maxUses: 2, lifetime: 86400, emailRule: '' });
+    await lib.createInvite(admin, pair);
+    assert.equal(await visitor().signUp('p1@example.test', 'a-long-password', pair.code), 'ok');
+    assert.equal(await visitor().signUp('p2@example.test', 'a-long-password', pair.code), 'ok');
+    assert.equal(await visitor().signUp('p3@example.test', 'a-long-password', pair.code), 'invite');
+
+    const pinned = await lib.prepareInvite({ maxUses: 1, lifetime: 86400, emailRule: lib.normalizeEmailRule(' Pinned@Example.Test ') });
+    await lib.createInvite(admin, pinned);
+    assert.equal(await visitor().signUp('someone@example.test', 'a-long-password', pinned.code), 'invite');
+    assert.equal(await visitor().signUp('PINNED@example.test', 'a-long-password', pinned.code), 'ok');
+
+    const domain = await lib.prepareInvite({ maxUses: 5, lifetime: 86400, emailRule: '@corp.example.test' });
+    await lib.createInvite(admin, domain);
+    assert.equal(await visitor().signUp('x@evilcorp.example.test', 'a-long-password', domain.code), 'invite');
+    assert.equal(await visitor().signUp('x@corp.example.test.evil.test', 'a-long-password', domain.code), 'invite');
+    assert.equal(await visitor().signUp('x@corp.example.test', 'a-long-password', domain.code), 'ok');
+
+    const brief = await lib.prepareInvite({ maxUses: 1, lifetime: 86400, emailRule: '' });
+    await lib.createInvite(admin, brief);
+    club.advance(86400 * 1000);
+    assert.equal(await visitor().signUp('late@example.test', 'a-long-password', brief.code), 'invite');
+
+    const withdrawn = await lib.prepareInvite({ maxUses: 1, lifetime: 604800, emailRule: '' });
+    const { id: withdrawnId } = await lib.createInvite(admin, withdrawn);
+    await rejects(lib.revokeInvite(member, withdrawnId), 'FORBIDDEN');
+    await lib.revokeInvite(admin, withdrawnId);
+    await lib.revokeInvite(admin, withdrawnId);
+    await rejects(lib.revokeInvite(admin, randomUUID()), 'NOT_FOUND');
+    assert.equal(await visitor().signUp('gone@example.test', 'a-long-password', withdrawn.code), 'invite');
+    assert.equal(lib.inviteState((await lib.listInvites(admin)).find(invite => invite.id === withdrawnId), Date.now()), 'revoked');
+
+    // What the screens accept as a code or an address rule.
+    assert.equal(lib.normalizeInviteCode(`  https://app.example.test/#invite=${single.code} `), single.code);
+    assert.equal(lib.normalizeInviteCode(single.code), single.code);
+    assert.equal(lib.normalizeInviteCode(single.code + 'x'), null);
+    assert.equal(lib.normalizeInviteCode('#invite='), null);
+    assert.equal(lib.normalizeEmailRule(''), '');
+    assert.equal(lib.normalizeEmailRule('a@b@c.test'), null);
+    assert.equal(lib.normalizeEmailRule('@Example.Test'), '@example.test');
+    console.log('PASS invites: only an administrator issues codes; a code admits its number of accounts once, within its terms, and the server never receives it before use');
+  }
+
   const missing = ERROR_NAMES.filter(name => !seen.has(name));
   assert.deepEqual(missing, [], `error names never produced: ${missing.join(', ')}`);
   console.log(`PASS errors: all ${ERROR_NAMES.length} contract error names were produced by the server at least once`);
@@ -558,6 +669,7 @@ try {
     `export * from '${root}/packages/shared/src/inbox/text';`,
     `export { sealFile, beginFile, finishFile, downloadFile } from '${root}/packages/shared/src/inbox/files';`,
     `export * from '${root}/packages/shared/src/inbox/docs';`,
+    `export * from '${root}/packages/shared/src/inbox/invites';`,
     `export * from '${root}/apps/web/src/files/upload';`,
     `export * from '${root}/apps/web/src/docs/docSession';`,
     `export * from '${root}/apps/web/src/backend/memory';`,
@@ -575,6 +687,7 @@ try {
       stats: store.stats,
       device: () => lib.createMemoryBackend(store),
       createAccount: (email, password) => store.createAccount(email, password),
+      makeAdmin: userId => store.makeAdmin(userId),
       advance: ms => store.advance(ms),
       loseNextResponse: operation => store.loseNextResponse(operation),
       interruptNextUpload: chunks => store.interruptNextUpload(chunks),

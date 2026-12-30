@@ -59,6 +59,11 @@ export interface Backend {
   // False when sign-in did not succeed for any reason the provider reports; may throw
   // when the request could not be made at all. Callers treat both as "not signed in".
   signIn(email: string, password: string): Promise<boolean>;
+  // Creates an account with an invite code and signs it in. 'invite' means the code
+  // was not accepted, for any reason; 'rejected' covers everything else the provider
+  // refuses (address already registered, password too weak). May throw when the
+  // request could not be made at all.
+  signUp(email: string, password: string, inviteCode: string): Promise<'ok' | 'invite' | 'rejected'>;
   // `everywhere` revokes every session of the account. False when it could not be done.
   signOut(everywhere?: boolean): Promise<boolean>;
   // Must call the listener soon after subscribing with the current session, also when

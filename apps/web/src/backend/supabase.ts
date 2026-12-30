@@ -31,6 +31,17 @@ export function createSupabaseBackend(client: SupabaseClient, config: { url: str
       return !error;
     },
 
+    async signUp(email, password, inviteCode) {
+      const { data, error } = await client.auth.signUp({ email, password, options: { data: { invite_code: inviteCode } } });
+      if (error) return /INVITE_INVALID/.test(error.message) ? 'invite' : 'rejected';
+      // Without a session the account exists but cannot be used yet (mail confirmation
+      // is on); the screens have no step for that, so it is reported as refused.
+      if (!data.session) return 'rejected';
+      // The spent code is of no further use; it is taken out of the account record.
+      await client.auth.updateUser({ data: { invite_code: null } }).catch(() => undefined);
+      return 'ok';
+    },
+
     async signOut(everywhere = false) {
       const { error } = await client.auth.signOut({ scope: everywhere ? 'global' : 'local' });
       return !error;

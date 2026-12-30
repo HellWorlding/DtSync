@@ -24,6 +24,7 @@ try {
       rpcCalls: [], rpcResult: { data: null, error: null },
       sessionResult: { data: { session: { user, access_token: 'synthetic-token' } }, error: null },
       signIns: [], signInError: null, signOuts: [], signOutError: null,
+      signUps: [], signUpResult: { data: { session: { user } }, error: null }, userUpdates: [], userUpdateFails: false,
       authListeners: new Set(), unsubscribed: 0,
       downloads: [], downloadResult: { data: new Blob(['x']), error: null },
       channels: [], removed: [],
@@ -33,6 +34,8 @@ try {
       auth: {
         getSession: async () => state.sessionResult,
         signInWithPassword: async credentials => { state.signIns.push(credentials); return { error: state.signInError }; },
+        signUp: async request => { state.signUps.push(request); return state.signUpResult; },
+        updateUser: async change => { state.userUpdates.push(change); if (state.userUpdateFails) throw new Error('offline'); return { error: null }; },
         signOut: async options => { state.signOuts.push(options); return { error: state.signOutError }; },
         onAuthStateChange: listener => {
           state.authListeners.add(listener);
@@ -82,6 +85,20 @@ try {
     assert.deepEqual(state.signIns, [{ email: 'one@example.test', password: 'synthetic-password' }]);
     state.signInError = { message: 'Invalid login credentials' };
     assert.equal(await backend.signIn('one@example.test', 'wrong'), false);
+
+    // Sign-up carries the invite code as account metadata and clears it afterwards.
+    assert.equal(await backend.signUp('new@example.test', 'synthetic-password', 'synthetic-code'), 'ok');
+    assert.deepEqual(state.signUps, [{ email: 'new@example.test', password: 'synthetic-password', options: { data: { invite_code: 'synthetic-code' } } }]);
+    assert.deepEqual(state.userUpdates, [{ data: { invite_code: null } }]);
+    state.userUpdateFails = true;
+    assert.equal(await backend.signUp('new@example.test', 'synthetic-password', 'synthetic-code'), 'ok');
+    state.signUpResult = { data: { session: null }, error: { message: 'INVITE_INVALID' } };
+    assert.equal(await backend.signUp('new@example.test', 'synthetic-password', 'bad'), 'invite');
+    state.signUpResult = { data: { session: null }, error: { message: 'User already registered' } };
+    assert.equal(await backend.signUp('new@example.test', 'synthetic-password', 'synthetic-code'), 'rejected');
+    state.signUpResult = { data: { session: null, user }, error: null };
+    assert.equal(await backend.signUp('new@example.test', 'synthetic-password', 'synthetic-code'), 'rejected');
+    assert.equal(state.userUpdates.length, 2);
 
     assert.equal(await backend.signOut(), true);
     assert.equal(await backend.signOut(true), true);

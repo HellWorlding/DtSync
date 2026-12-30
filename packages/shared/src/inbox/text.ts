@@ -32,16 +32,17 @@ function head(text: string, count: number): string {
   return Array.from(text).slice(0, count).join('');
 }
 
-export function describeText(body: string, sourceLabel: string | null): ItemMeta {
-  const firstLine = body.split('\n').find(line => line.trim() !== '') ?? '';
-  return { title: head(firstLine, 80), preview: head(body, 200), source_label: sourceLabel };
+// A title the sender typed wins; without one the first non-empty line stands in.
+export function describeText(body: string, sourceLabel: string | null, title = ''): ItemMeta {
+  const chosen = title.replace(/\s+/g, ' ').trim() || (body.split('\n').find(line => line.trim() !== '') ?? '');
+  return { title: head(chosen, 80), preview: head(body, 200), source_label: sourceLabel };
 }
 
 // The envelopes are produced once per request and reused on retry, so the server
 // sees identical bytes and can recognize the retry.
-export async function sealTextItem(key: CryptoKey, ownerId: string, requestId: string, body: string, sourceLabel: string | null): Promise<SealedText> {
+export async function sealTextItem(key: CryptoKey, ownerId: string, requestId: string, body: string, sourceLabel: string | null, title = ''): Promise<SealedText> {
   return {
-    enc_meta: await sealText(key, JSON.stringify(describeText(body, sourceLabel)), itemContext(ownerId, requestId, 'meta')),
+    enc_meta: await sealText(key, JSON.stringify(describeText(body, sourceLabel, title)), itemContext(ownerId, requestId, 'meta')),
     enc_body: await sealText(key, body, itemContext(ownerId, requestId, 'body')),
   };
 }

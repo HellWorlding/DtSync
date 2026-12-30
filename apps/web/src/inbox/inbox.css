@@ -35,3 +35,9 @@ label.check input { width: auto; min-height: 0; padding: 0; }
 .inbox-expiry select { width: 100%; min-height: 2.75rem; padding: 0.6rem 0.8rem; border: 1px solid var(--border, #d6ddd5); border-radius: 9px; background: var(--bg-cell, white); color: var(--label, inherit); font: inherit; }
 .inbox-expiry select:focus { outline: 2px solid #67977b; outline-offset: 1px; }
 .item-expiry { font-weight: 700; }
+.invites-panel { margin-top: 32px; padding-top: 24px; border-top: 1px solid #e1e7df; }
+.invites-panel h2 { font-size: 20px; margin: 8px 0; }
+.invites-panel select { width: 100%; }
+.invite-issued { margin-top: 16px; overflow-wrap: anywhere; }
+.invite-list { list-style: none; padding: 0; margin-top: 16px; display: grid; gap: 10px; }
+.invite-list li { display: grid; gap: 4px; padding: 12px; border: 1px solid #e1e7df; border-radius: 9px; background: white; overflow-wrap: anywhere; }

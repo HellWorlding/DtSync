@@ -23,16 +23,27 @@ additional_redirect_urls = [
   "http://localhost:58641/auth/callback",
   "http://127.0.0.1:58641/auth/callback",
 ]
-enable_signup = false
+# Sign-up is open at the gateway and decided by the hook below: an account is
+# created only with an invite code an administrator issued (migration 020).
+# Never enable this without the hook.
+enable_signup = true
 enable_anonymous_sign_ins = false
+minimum_password_length = 12
+
+[auth.hook.before_user_created]
+enabled = true
+uri = "pg-functions://postgres/public/hook_before_user_created"
 
 # Both keys are set on purpose. CLI 3.6 accepts `enabled` but still derives the
 # email provider switch (GOTRUE_EXTERNAL_EMAIL_ENABLED) from the deprecated
 # `enable_signup`; with only `enabled`, every password sign-in is refused.
-# New accounts stay blocked by the project-wide enable_signup = false above.
+# New accounts are decided by the before_user_created hook above.
+# Confirmation mail is off: the invite code is what admits an account, and no mail
+# service is configured. The address is therefore not proven to belong to the user.
 [auth.email]
 enabled = true
 enable_signup = true
+enable_confirmations = false
 
 # The scheduler authenticates with a dedicated trigger secret that the function
 # checks itself; it is not a project JWT.
