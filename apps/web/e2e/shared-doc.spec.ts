@@ -246,3 +246,47 @@ test('뒤로가기는 앱을 나가지 않고 이전 화면으로 돌아간다',
   // The address never carries a document id.
   expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash).toBe('/');
 });
+
+test('인박스 글의 "함께 수정"은 어느 기기에서 눌러도 같은 문서를 연다', async ({ browser }) => {
+  const user = await createUser();
+  const mac = await open(browser, user);
+  const windows = await open(browser, user);
+  const original = `가상 원문 ${randomUUID().slice(0, 8)}`;
+
+  await mac.getByRole('button', { name: '인박스', exact: true }).click();
+  await mac.getByLabel('텍스트 보내기').fill(original);
+  await mac.getByRole('button', { name: '보내기', exact: true }).click();
+  const macItem = mac.locator('.inbox-list li', { hasText: original });
+  await expect(macItem).toBeVisible();
+
+  // The first press makes the document with the text of the item.
+  await macItem.getByRole('button', { name: '함께 수정', exact: true }).click();
+  await expect(mac.getByLabel('문서 내용')).toHaveValue(original);
+  await caretTo(mac, 'end');
+  await mac.getByLabel('문서 내용').pressSequentially(' 맥에서 고침', { delay: 15 });
+  await expect(mac.getByText('저장됨')).toBeVisible();
+
+  // Another device pressing the same button opens that document, edit included.
+  await windows.getByRole('button', { name: '인박스', exact: true }).click();
+  const windowsItem = windows.locator('.inbox-list li', { hasText: original });
+  await expect(windowsItem).toBeVisible({ timeout: 15_000 });
+  await windowsItem.getByRole('button', { name: '함께 수정', exact: true }).click();
+  await expect(windows.getByLabel('문서 내용')).toHaveValue(`${original} 맥에서 고침`, { timeout: 15_000 });
+
+  // What is typed there appears on the first device without any action.
+  await caretTo(windows, 'end');
+  await windows.getByLabel('문서 내용').pressSequentially(' 윈도우에서 고침', { delay: 15 });
+  await expect(mac.getByLabel('문서 내용')).toHaveValue(`${original} 맥에서 고침 윈도우에서 고침`, { timeout: 15_000 });
+  await expect(windows.getByText('저장됨')).toBeVisible();
+
+  // Going back and pressing again shows the current text, not the original.
+  await mac.goBack();
+  await expect(mac.getByLabel('텍스트 보내기')).toBeVisible();
+  await mac.locator('.inbox-list li', { hasText: original }).getByRole('button', { name: '함께 수정', exact: true }).click();
+  await expect(mac.getByLabel('문서 내용')).toHaveValue(`${original} 맥에서 고침 윈도우에서 고침`, { timeout: 15_000 });
+
+  // One document exists for the item, not one per press.
+  await mac.getByRole('button', { name: '목록으로', exact: true }).click();
+  await mac.getByRole('button', { name: '문서', exact: true }).click();
+  await expect(mac.locator('.doc-list li')).toHaveCount(1);
+});

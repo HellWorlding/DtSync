@@ -544,6 +544,98 @@ export async function runContract(lib, makeEnv) {
   windowsWatch.close();
   console.log('PASS cleanup: a deleted document loses its key and history and closes its channel; signing out everywhere ends the other device\'s session');
 
+  // --- One shared document per inbox text ---------------------------------------------
+  {
+    const desk = await makeEnv();
+    const owner = desk.createAccount('desk@example.test', 'login-password-desk');
+    desk.createAccount('other@example.test', 'login-password-other');
+    const one = spy(desk.device());
+    const two = spy(desk.device());
+    const other = spy(desk.device());
+    await one.signIn('desk@example.test', 'login-password-desk');
+    await two.signIn('desk@example.test', 'login-password-desk');
+    await other.signIn('other@example.test', 'login-password-other');
+    const { key } = await lib.createAccountKey('synthetic passphrase', owner, iterations);
+    const itemId = randomUUID();
+    const source = '첫 줄 😀\n\tnpm run dev\n';
+    let reads = 0;
+    const body = async () => { reads++; return source; };
+    const textOf = async (device, id) => {
+      const opened = await lib.openDoc(device, key, owner, id);
+      const doc = new Y.Doc();
+      for (const row of opened.updates) Y.applyUpdate(doc, row.data);
+      return { text: doc.getText('body').toString(), doc, opened };
+    };
+
+    // Every device derives the same id, and pressing again opens the same document.
+    assert.match(await lib.docIdForItem(owner, itemId, 0), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.equal(await lib.docIdForItem(owner.toUpperCase(), itemId.toUpperCase(), 0), await lib.docIdForItem(owner, itemId, 0));
+    assert.notEqual(await lib.docIdForItem(owner, itemId, 1), await lib.docIdForItem(owner, itemId, 0));
+    const first = await lib.openDocForItem(one, key, owner, itemId, '  ', body);
+    assert.equal(first, await lib.docIdForItem(owner, itemId, 0));
+    assert.equal(await lib.openDocForItem(two, key, owner, itemId, '다른 제목', body), first);
+    assert.equal(await lib.openDocForItem(one, key, owner, itemId, '  ', body), first);
+    assert.equal(reads, 1);
+    assert.equal((await lib.listDocs(one, key, owner)).length, 1);
+    assert.equal((await lib.listDocs(one, key, owner))[0].title, '제목 없음');
+    assert.equal((await textOf(two, first)).text, source);
+    assert.ok(!one.calls.some(call => JSON.stringify(call.args ?? {}).includes('npm run dev')));
+
+    // An edit made on one device is what the other device opens: not the original text.
+    const editing = await textOf(one, first);
+    const before = Y.encodeStateVector(editing.doc);
+    editing.doc.getText('body').insert(0, '수정함: ');
+    await lib.appendDocUpdate(one, editing.opened.key, owner, first, new Uint8Array(Y.encodeStateAsUpdate(editing.doc, before)));
+    assert.equal(await lib.openDocForItem(two, key, owner, itemId, '', body), first);
+    assert.equal((await textOf(two, first)).text, '수정함: ' + source);
+    assert.equal(reads, 1);
+
+    // Two devices pressing at the same moment end with one document and the text once.
+    const racedItem = randomUUID();
+    const [a, b] = await Promise.all([
+      lib.openDocForItem(one, key, owner, racedItem, '경주', body),
+      lib.openDocForItem(two, key, owner, racedItem, '경주', body),
+    ]);
+    assert.equal(a, b);
+    assert.equal((await textOf(one, a)).text, source);
+    assert.equal((await lib.listDocs(one, key, owner)).length, 2);
+
+    // Lost answers: the creation or the first write is repeated without doubling anything.
+    const lostItem = randomUUID();
+    desk.loseNextResponse('create_doc');
+    await rejects(lib.openDocForItem(one, key, owner, lostItem, '유실', body), 'NETWORK_ERROR');
+    const afterLostCreate = await lib.openDocForItem(one, key, owner, lostItem, '유실', body);
+    assert.equal((await textOf(one, afterLostCreate)).text, source);
+    const lostWrite = randomUUID();
+    desk.loseNextResponse('append_doc_update');
+    await rejects(lib.openDocForItem(one, key, owner, lostWrite, '유실', body), 'NETWORK_ERROR');
+    const afterLostWrite = await lib.openDocForItem(two, key, owner, lostWrite, '유실', body);
+    assert.equal((await textOf(one, afterLostWrite)).text, source);
+
+    // A creator that stopped before writing the text: the next device writes it.
+    const stalled = randomUUID();
+    await lib.createDoc(one, await lib.prepareDoc(key, owner, '멈춤', await lib.docIdForItem(owner, stalled, 0)), owner);
+    const repaired = await lib.openDocForItem(two, key, owner, stalled, '멈춤', body);
+    assert.equal((await textOf(one, repaired)).text, source);
+
+    // After the document is deleted, both devices move on to the same next one.
+    await lib.deleteDoc(one, first);
+    const second = await lib.openDocForItem(two, key, owner, itemId, '다시', body);
+    assert.equal(second, await lib.docIdForItem(owner, itemId, 1));
+    assert.equal(await lib.openDocForItem(one, key, owner, itemId, '다시', body), second);
+    assert.equal((await textOf(one, second)).text, source);
+
+    // Another account that knows the item id arrives at a different document of its own.
+    const otherId = (await other.session()).userId;
+    const otherKey = (await lib.createAccountKey('another synthetic passphrase', otherId, iterations)).key;
+    const foreign = await lib.openDocForItem(other, otherKey, otherId, racedItem, '남의 것', async () => '남의 글');
+    assert.notEqual(foreign, a);
+    assert.equal(foreign, await lib.docIdForItem(otherId, racedItem, 0));
+    assert.equal((await textOf(one, a)).text, source);
+    await rejects(lib.openDoc(other, otherKey, otherId, a), 'NOT_FOUND');
+    console.log('PASS item documents: an inbox text has one document on every device; repeats, races, lost answers and deletion never fork or double it');
+  }
+
   // --- Invite-only sign-up -----------------------------------------------------------
   {
     const club = await makeEnv();
@@ -873,6 +965,7 @@ try {
     `export * from '${root}/apps/web/src/files/upload';`,
     `export * from '${root}/apps/web/src/docs/docSession';`,
     `export * from '${root}/apps/web/src/backend/memory';`,
+    `export * from '${root}/apps/web/src/docs/fromText';`,
     `export * as Y from 'yjs';`,
   ].join('\n'));
   const output = join(dir, 'bundle.mjs');

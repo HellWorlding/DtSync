@@ -98,8 +98,7 @@ export interface NewDoc {
 }
 
 // Sealed once and kept by the caller, so a retried creation sends identical bytes.
-export async function prepareDoc(accountKey: CryptoKey, ownerId: string, title: string): Promise<NewDoc> {
-  const id = crypto.randomUUID();
+export async function prepareDoc(accountKey: CryptoKey, ownerId: string, title: string, id: string = crypto.randomUUID()): Promise<NewDoc> {
   const raw = crypto.getRandomValues(new Uint8Array(32));
   try {
     const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
