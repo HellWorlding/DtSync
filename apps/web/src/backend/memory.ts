@@ -12,6 +12,7 @@ import type {
 // its own session, and all of them see the same accounts, rows and objects.
 
 const ENVELOPE = /^[A-Za-z0-9+/]{38,}={0,2}$/;
+const SHARE_PUBLIC_KEY = /^[A-Za-z0-9+/]{122}==$/;
 const SALT = /^[A-Za-z0-9+/]{22,44}={0,2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIFETIMES = [600, 3600, 86400];
@@ -28,6 +29,7 @@ export interface MemoryLimits {
   activeDocs: number;
   allDocRows: number;
   docStoredChars: number;
+  docMembers: number;
 }
 
 const DEFAULT_LIMITS: MemoryLimits = {
@@ -39,6 +41,7 @@ const DEFAULT_LIMITS: MemoryLimits = {
   activeDocs: 500,
   allDocRows: 2000,
   docStoredChars: 11184812,
+  docMembers: 20,
 };
 
 interface ItemRow {
@@ -80,6 +83,8 @@ interface DocRow {
   updated_at: number;
   deleted_at: number | null;
   updates: DocUpdateRow[];
+  // member id -> the document key wrapped for that member, and what it may do.
+  shares: Map<string, { enc_key: string; role: 'view' | 'edit'; created_at: number }>;
 }
 
 interface AccountKeyRow {
@@ -135,6 +140,7 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
   const accounts = new Map<string, { email: string; password: string }>();
   const revisions = new Map<string, number>();
   const accountKeys = new Map<string, AccountKeyRow>();
+  const shareKeys = new Map<string, { public_key: string; enc_private_key: string }>();
   const items: ItemRow[] = [];
   const objects = new Map<string, { bytes: Uint8Array<ArrayBuffer>; created_at: number }>();
   const partials = new Map<string, PartialUpload>();
@@ -151,11 +157,13 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
   const stats = { uploadsStarted: 0, bytesReceived: 0 };
 
   // --- Signals -----------------------------------------------------------------
-  function notify(table: Watcher['table'], row: Record<string, unknown>, ownerId: string) {
+  function notify(table: Watcher['table'], row: Record<string, unknown>, ownerId: string, members?: Iterable<string>) {
     if (!signalsConnected) return;
+    const allowed = new Set([ownerId, ...(members ?? [])]);
     for (const watcher of [...watchers]) {
-      // Row security: a subscriber only ever receives rows of the account it is signed in to.
-      if (watcher.table !== table || watcher.device.userId !== ownerId || String(row[watcher.column]) !== watcher.value) continue;
+      // Row security: a subscriber only ever receives rows of the account it is signed in to,
+      // and of documents shared with it.
+      if (watcher.table !== table || !watcher.device.userId || !allowed.has(watcher.device.userId) || String(row[watcher.column]) !== watcher.value) continue;
       later(() => { if (watchers.has(watcher) && signalsConnected) watcher.onChange({ ...row }); });
     }
   }
@@ -170,7 +178,14 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
   function canUseDocChannel(userId: string | null, topic: string): boolean {
     if (!userId || !topic.startsWith('doc:')) return false;
     const doc = docs.get(topic.slice(4));
-    return !!doc && doc.owner_id === userId && doc.state === 'active';
+    return !!doc && doc.state === 'active' && (doc.owner_id === userId || doc.shares.has(userId));
+  }
+
+  // Sending on the live channel is editing: a member who may only view cannot.
+  function canSendDocChannel(userId: string | null, topic: string): boolean {
+    if (!userId || !canUseDocChannel(userId, topic)) return false;
+    const doc = docs.get(topic.slice(4))!;
+    return doc.owner_id === userId || doc.shares.get(userId)?.role === 'edit';
   }
 
   // --- Items -------------------------------------------------------------------
@@ -449,7 +464,7 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
       if ([...docs.values()].filter(doc => doc.owner_id === actor).length >= limits.allDocRows) fail('QUOTA_EXCEEDED', 'P0001');
       docs.set(id, {
         id, owner_id: actor!, enc_key: args.p_enc_key as string, enc_meta: args.p_enc_meta as string, state: 'active',
-        head_seq: 0, version: 0, stored_chars: 0, updated_at: now, deleted_at: null, updates: [],
+        head_seq: 0, version: 0, stored_chars: 0, updated_at: now, deleted_at: null, updates: [], shares: new Map(),
       });
       return { id, head_seq: 0 };
     },
@@ -457,9 +472,17 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
     list_docs(actor) {
       if (!actor) fail('AUTH_REQUIRED', '28000');
       return [...docs.values()]
-        .filter(doc => doc.owner_id === actor && doc.state === 'active')
+        .filter(doc => doc.state === 'active' && (doc.owner_id === actor || doc.shares.has(actor!)))
         .sort((a, b) => (b.updated_at - a.updated_at) || (a.id < b.id ? 1 : -1))
-        .map(doc => ({ id: doc.id, enc_key: doc.enc_key, enc_meta: doc.enc_meta, head_seq: doc.head_seq, updated_at: iso(doc.updated_at) }));
+        .map(doc => {
+          const share = doc.shares.get(actor!);
+          const own = doc.owner_id === actor;
+          return {
+            id: doc.id, enc_key: own ? doc.enc_key : share!.enc_key, enc_meta: doc.enc_meta, head_seq: doc.head_seq,
+            updated_at: iso(doc.updated_at), owner_id: doc.owner_id, owner_email: own ? null : accounts.get(doc.owner_id)?.email ?? null,
+            role: own ? 'owner' : share!.role, owner_public_key: own ? null : shareKeys.get(doc.owner_id)?.public_key ?? null,
+          };
+        });
     },
 
     rename_doc(actor, args) {
@@ -476,7 +499,7 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
       const update = args.p_enc_update;
       if (typeof update === 'string' && update.length > 349528) fail('UPDATE_TOO_LARGE', '22023');
       if (!isEnvelope(update, 349528)) fail('INVALID_ENVELOPE', '22023');
-      const doc = activeDoc(actor!, args.p_id);
+      const doc = writableDoc(actor!, args.p_id);
       // Past this size a device must merge the history into a snapshot first.
       if (doc.stored_chars + (update as string).length > limits.docStoredChars) fail('COMPACTION_REQUIRED', 'P0001');
       doc.head_seq++;
@@ -484,16 +507,19 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
       doc.stored_chars += (update as string).length;
       doc.updated_at = now;
       doc.version = doc.head_seq;
-      notify('doc_versions', { doc_id: doc.id, owner_id: doc.owner_id, head_seq: doc.version }, doc.owner_id);
+      notify('doc_versions', { doc_id: doc.id, owner_id: doc.owner_id, head_seq: doc.version }, doc.owner_id, doc.shares.keys());
       return { id: doc.id, seq: doc.head_seq };
     },
 
     get_doc_updates(actor, args) {
       if (!actor) fail('AUTH_REQUIRED', '28000');
-      const doc = activeDoc(actor!, args.p_id);
+      const doc = readableDoc(actor!, args.p_id);
       const after = typeof args.p_after_seq === 'number' ? args.p_after_seq : 0;
+      const own = doc.owner_id === actor;
       return {
-        id: doc.id, enc_key: doc.enc_key, enc_meta: doc.enc_meta, head_seq: doc.head_seq,
+        id: doc.id, enc_key: own ? doc.enc_key : doc.shares.get(actor!)!.enc_key, enc_meta: doc.enc_meta, head_seq: doc.head_seq,
+        owner_id: doc.owner_id, role: own ? 'owner' : doc.shares.get(actor!)!.role,
+        owner_public_key: own ? null : shareKeys.get(doc.owner_id)?.public_key ?? null,
         updates: doc.updates.filter(row => row.seq > after).sort((a, b) => a.seq - b.seq).map(row => ({ ...row })),
       };
     },
@@ -503,7 +529,7 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
       const snapshot = args.p_enc_snapshot;
       if (typeof snapshot === 'string' && snapshot.length > 2796204) fail('UPDATE_TOO_LARGE', '22023');
       if (!isEnvelope(snapshot, 2796204)) fail('INVALID_ENVELOPE', '22023');
-      const doc = activeDoc(actor!, args.p_id);
+      const doc = writableDoc(actor!, args.p_id);
       const upto = args.p_upto_seq;
       // A snapshot below the newest one would only add stored bytes, so it is refused.
       if (typeof upto !== 'number' || !Number.isInteger(upto) || upto < 1 || upto > doc.head_seq
@@ -530,6 +556,7 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
         doc!.deleted_at = now;
         doc!.updated_at = now;
         doc!.version++;
+        doc!.shares.clear();
         notify('doc_versions', { doc_id: doc!.id, owner_id: doc!.owner_id, head_seq: doc!.version }, doc!.owner_id);
         for (const relay of relays) {
           if (relay.topic === `doc:${doc!.id}` && relay.joined) { relay.joined = false; later(() => relay.onStatus(false)); }
@@ -537,7 +564,83 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
       }
       return { id: doc!.id, state: 'deleted' };
     },
+
+    get_share_key(actor) {
+      if (!actor) fail('AUTH_REQUIRED', '28000');
+      const stored = shareKeys.get(actor!);
+      return stored ? { ...stored } : null;
+    },
+
+    init_share_key(actor, args) {
+      if (!actor) fail('AUTH_REQUIRED', '28000');
+      if (args.p_expected_owner !== actor) fail('ACCOUNT_CHANGED', '28000');
+      if (typeof args.p_public_key !== 'string' || !SHARE_PUBLIC_KEY.test(args.p_public_key) || !isEnvelope(args.p_enc_private_key, 512)) {
+        fail('INVALID_SHARE_KEY', '22023');
+      }
+      // Two devices may race; both then use whichever pair was stored first.
+      if (!shareKeys.has(actor!)) shareKeys.set(actor!, { public_key: args.p_public_key as string, enc_private_key: args.p_enc_private_key as string });
+      return { ...shareKeys.get(actor!)! };
+    },
+
+    find_share_key(actor, args) {
+      if (!actor) fail('AUTH_REQUIRED', '28000');
+      const address = typeof args.p_email === 'string' && args.p_email.length <= 254 ? args.p_email.trim().toLowerCase() : null;
+      const found = address === null ? undefined : [...accounts].find(([, account]) => account.email.toLowerCase() === address);
+      // An unknown address and an account without a key pair answer the same.
+      const key = found ? shareKeys.get(found[0]) : undefined;
+      if (!found || !key) fail('NOT_FOUND', 'P0002');
+      return { user_id: found![0], public_key: key!.public_key };
+    },
+
+    share_doc(actor, args) {
+      if (!actor) fail('AUTH_REQUIRED', '28000');
+      const role = args.p_role;
+      if ((role !== 'view' && role !== 'edit') || args.p_member_id === null || args.p_member_id === undefined) fail('INVALID_SHARE', '22023');
+      const member = requireUuid(args.p_member_id).toLowerCase();
+      if (member === actor) fail('INVALID_SHARE', '22023');
+      if (!isEnvelope(args.p_enc_key, 128)) fail('INVALID_ENVELOPE', '22023');
+      const doc = activeDoc(actor!, args.p_id);
+      if (!shareKeys.has(member)) fail('NOT_FOUND', 'P0002');
+      if (!doc.shares.has(member) && doc.shares.size >= limits.docMembers) fail('QUOTA_EXCEEDED', 'P0001');
+      const previous = doc.shares.get(member);
+      doc.shares.set(member, { enc_key: args.p_enc_key as string, role: role as 'view' | 'edit', created_at: previous?.created_at ?? now });
+      // A member reduced to viewing keeps listening; nothing is closed here.
+      return { id: doc.id, member_id: member, role };
+    },
+
+    unshare_doc(actor, args) {
+      if (!actor) fail('AUTH_REQUIRED', '28000');
+      const doc = typeof args.p_id === 'string' ? docs.get(args.p_id.toLowerCase()) : undefined;
+      const member = typeof args.p_member_id === 'string' ? args.p_member_id.toLowerCase() : null;
+      if (!doc || doc.state !== 'active' || member === null
+          || (doc.owner_id !== actor && (member !== actor || !doc.shares.has(actor!)))) fail('NOT_FOUND', 'P0002');
+      doc!.shares.delete(member!);
+      for (const relay of relays) {
+        if (relay.topic === `doc:${doc!.id}` && relay.joined && relay.device.userId === member) { relay.joined = false; later(() => relay.onStatus(false)); }
+      }
+      return { id: doc!.id, member_id: member };
+    },
+
+    list_doc_shares(actor, args) {
+      if (!actor) fail('AUTH_REQUIRED', '28000');
+      const doc = activeDoc(actor!, args.p_id);
+      return [...doc.shares].sort((a, b) => (a[1].created_at - b[1].created_at) || (a[0] < b[0] ? -1 : 1)).map(([member, share]) => ({
+        member_id: member, email: accounts.get(member)?.email ?? null, role: share.role, public_key: shareKeys.get(member)?.public_key ?? null }));
+    },
   };
+
+  // A document the caller may read: its own, or one shared with it.
+  function readableDoc(actor: string, id: unknown): DocRow {
+    const doc = typeof id === 'string' ? docs.get(id.toLowerCase()) : undefined;
+    if (!doc || doc.state !== 'active' || (doc.owner_id !== actor && !doc.shares.has(actor))) fail('NOT_FOUND', 'P0002');
+    return doc!;
+  }
+
+  function writableDoc(actor: string, id: unknown): DocRow {
+    const doc = readableDoc(actor, id);
+    if (doc.owner_id !== actor && doc.shares.get(actor)!.role !== 'edit') fail('READ_ONLY', '42501');
+    return doc;
+  }
 
   function activeDoc(actor: string, id: unknown): DocRow {
     const doc = typeof id === 'string' ? docs.get(id.toLowerCase()) : undefined;
@@ -732,7 +835,7 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
         });
         return {
           send(event: string, payload: unknown) {
-            if (!relay.joined || !signalsConnected || !canUseDocChannel(device.userId, topic)) return;
+            if (!relay.joined || !signalsConnected || !canSendDocChannel(device.userId, topic)) return;
             const copy = structuredClone(payload);
             for (const other of [...relays]) {
               // Never back to the sender, and only to parties authorized for the topic.
@@ -799,7 +902,8 @@ export function createMemoryStore(options: { now?: number; limits?: Partial<Memo
     inspect() {
       return {
         items: items.map(item => ({ ...item })),
-        docs: [...docs.values()].map(doc => ({ ...doc, updates: doc.updates.map(row => ({ ...row })) })),
+        docs: [...docs.values()].map(doc => ({ ...doc, updates: doc.updates.map(row => ({ ...row })), shares: new Map([...doc.shares].map(([member, share]) => [member, { ...share }])) })),
+        shareKeys: new Map([...shareKeys].map(([owner, record]) => [owner, { ...record }])),
         accountKeys: new Map([...accountKeys].map(([owner, record]) => [owner, { ...record }])),
         objects: new Map([...objects].map(([name, object]) => [name, object.bytes.slice()])),
         revisions: new Map(revisions),

@@ -37,3 +37,10 @@
   main:has(.account-panel) > .inbox, main:has(.account-panel) > .doc-editor { grid-column: 2; grid-row: 3; margin: 1.25rem 0 0; }
   main:has(.account-panel) > .vault-panel { grid-column: 2; grid-row: 2 / span 2; margin: 3rem 0 0; }
 }
+.share-panel { margin-top: 16px; padding-top: 16px; border-top: 1px solid #e1e7df; }
+.share-panel form { margin-top: 0; }
+.share-panel select { width: 100%; }
+.share-panel code, .doc-list code, .docs code { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.share-list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
+.share-list li { display: grid; gap: 4px; padding: 12px; border: 1px solid #e1e7df; border-radius: 9px; overflow-wrap: anywhere; }
+.share-list .item-actions { margin-top: 8px; }
