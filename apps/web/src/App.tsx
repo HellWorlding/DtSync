@@ -195,7 +195,7 @@ function Account({ session }: { session: BackendSession }) {
       ? <Inbox client={backend!} cryptoKey={cryptoKey} sourceLabel={sourceLabel || null} ownerId={session.userId}
           onOpenDoc={id => go({ view: 'docs', doc: id })} />
       : <DocsPanel client={backend!} accountKey={cryptoKey} ownerId={session.userId}
-          openId={openDoc} onOpen={id => go({ view: 'docs', doc: id })} onClose={closeDoc} />}
+          openId={openDoc} onOpen={id => go({ view: 'docs', doc: id })} onClose={closeDoc} deviceName={sourceLabel} />}
   </>}</Vault><section className="panel account-panel">
     <p className="eyebrow">내 계정</p>
     <h1>연결되었습니다.</h1>
