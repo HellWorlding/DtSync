@@ -219,3 +219,30 @@ test('보기 전용과 확대는 그 기기의 보기 설정일 뿐 문서 내�
   await editor.getByRole('button', { name: '축소', exact: true }).click();
   await expect(editor.getByLabel('확대 비율')).toHaveText('125%');
 });
+
+test('뒤로가기는 앱을 나가지 않고 이전 화면으로 돌아간다', async ({ browser }) => {
+  const user = await createUser();
+  const page = await open(browser, user);
+  const title = `가상 뒤로가기 ${randomUUID().slice(0, 8)}`;
+  await page.getByLabel('새 문서 제목').fill(title);
+  await page.getByRole('button', { name: '문서 만들기', exact: true }).click();
+  await expect(page.getByLabel('문서 내용')).toBeEnabled();
+
+  // Document -> document list -> inbox, each one step back.
+  await page.goBack();
+  await expect(page.getByLabel('새 문서 제목')).toBeVisible();
+  await expect(page.locator('.doc-list li', { hasText: title })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByLabel('텍스트 보내기')).toBeVisible();
+  // Forward returns to the document list, and the button in the editor is a step back too.
+  await page.goForward();
+  await expect(page.getByLabel('새 문서 제목')).toBeVisible();
+  await page.locator('.doc-list li', { hasText: title }).getByRole('button', { name: '열기', exact: true }).click();
+  await expect(page.getByLabel('문서 내용')).toBeEnabled();
+  await page.getByRole('button', { name: '목록으로', exact: true }).click();
+  await expect(page.getByLabel('새 문서 제목')).toBeVisible();
+  await page.goBack();
+  await expect(page.getByLabel('텍스트 보내기')).toBeVisible();
+  // The address never carries a document id.
+  expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash).toBe('/');
+});

@@ -16,12 +16,11 @@ function describe(error: unknown): string {
 
 // Documents that every device of the account can edit at the same time, and that
 // can be shared one by one with other accounts.
-export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }: { client: Backend; accountKey: CryptoKey; ownerId: string; initialOpenId?: string | null }) {
+export function DocsPanel({ client, accountKey, ownerId, openId, onOpen, onClose }: { client: Backend; accountKey: CryptoKey; ownerId: string; openId: string | null; onOpen: (id: string) => void; onClose: () => void }) {
   const [docs, setDocs] = useState<DocSummary[] | null>(null);
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [openId, setOpenId] = useState<string | null>(initialOpenId);
   const [shareKeys, setShareKeys] = useState<ShareKeys | null>(null);
   const [keysTried, setKeysTried] = useState(false);
   const [sharingId, setSharingId] = useState<string | null>(null);
@@ -45,6 +44,13 @@ export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }:
     }
   }, [client, accountKey, ownerId]);
 
+  // Coming back from a document: its title or position in the list may have changed.
+  const wasOpen = useRef(openId !== null);
+  useEffect(() => {
+    if (wasOpen.current && openId === null) void refresh();
+    wasOpen.current = openId !== null;
+  }, [openId, refresh]);
+
   useEffect(() => {
     mounted.current = true;
     void refresh();
@@ -66,7 +72,7 @@ export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }:
       prepared.current = null;
       if (!mounted.current) return;
       setTitle('');
-      setOpenId(doc.id);
+      onOpen(doc.id);
     } catch (reason) {
       if (mounted.current) setError(describe(reason));
     } finally {
@@ -97,7 +103,7 @@ export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }:
   // A document opened from the inbox may start before the pair has been looked up.
   if (openId && !keysTried) return <p className="hint" role="status">문서를 여는 중…</p>;
   if (openId) return <DocEditor client={client} accountKey={accountKey} ownerId={ownerId} docId={openId} shareKeys={shareKeys}
-    onClose={() => { setOpenId(null); void refresh(); }} />;
+    onClose={onClose} />;
 
   return <section className="inbox docs">
     <div className="inbox-heading"><div><p className="eyebrow">함께 고치는 문서</p><h2>글과 필기</h2></div>
@@ -115,7 +121,7 @@ export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }:
         <div className="item-meta"><span>{doc.role === 'owner' ? '문서' : `공유받음 · ${doc.owner_email ?? '알 수 없는 계정'} · ${doc.role === 'edit' ? '편집' : '보기'}`}</span><time dateTime={doc.updated_at}>{new Date(doc.updated_at).toLocaleString()}</time></div>
         <strong>{doc.unreadable ? '이 기기의 키로 열 수 없는 문서' : doc.title}</strong>
         <div className="item-actions">
-          {!doc.unreadable && <button type="button" onClick={() => setOpenId(doc.id)}>열기</button>}
+          {!doc.unreadable && <button type="button" onClick={() => onOpen(doc.id)}>열기</button>}
           {doc.role === 'owner' && !doc.unreadable && shareKeys && <button type="button" aria-expanded={sharingId === doc.id}
             onClick={() => setSharingId(sharingId === doc.id ? null : doc.id)}>공유</button>}
           {doc.role === 'owner'
