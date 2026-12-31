@@ -118,13 +118,46 @@ function ShareKeySetup({ accountKey, ownerId }: { accountKey: CryptoKey; ownerId
   return null;
 }
 
+interface Place {
+  view: 'inbox' | 'docs';
+  doc: string | null;
+}
+
+function readPlace(state: unknown): Place {
+  const value = state as Partial<Place> | null;
+  const view = value?.view === 'docs' ? 'docs' : 'inbox';
+  const doc = view === 'docs' && typeof value?.doc === 'string' && /^[0-9a-f-]{36}$/i.test(value.doc) ? value.doc : null;
+  return { view, doc };
+}
+
 function Account({ session }: { session: BackendSession }) {
   const [name, setName] = useState(() => getDeviceName(session.userId));
   const [sourceLabel, setSourceLabel] = useState(() => getDeviceName(session.userId));
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
-  const [view, setView] = useState<'inbox' | 'docs'>('inbox');
-  const [docToOpen, setDocToOpen] = useState<string | null>(null);
+  // Which screen is showing lives in the browser history entry, so the back button
+  // returns to the previous screen instead of leaving the app. Nothing is put in the
+  // address itself: a document id never appears in a link or in server logs.
+  const [place, setPlace] = useState<Place>(() => readPlace(window.history.state));
+  const { view, doc: openDoc } = place;
+
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => setPlace(readPlace(event.state));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  function go(next: Place) {
+    if (next.view === place.view && next.doc === place.doc) return;
+    window.history.pushState(next, '');
+    setPlace(next);
+  }
+
+  // Leaving a document goes back to the entry it was opened from when there is one.
+  function closeDoc() {
+    if (window.history.state && (window.history.state as Place).doc) window.history.back();
+    else setPlace({ view: 'docs', doc: null });
+  }
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -155,13 +188,14 @@ function Account({ session }: { session: BackendSession }) {
   return <><Vault client={backend!} ownerId={session.userId}>{cryptoKey => <>
     <ShareKeySetup accountKey={cryptoKey} ownerId={session.userId} />
     <nav className="view-switch" aria-label="화면 선택">
-      <button type="button" className="inbox-refresh" aria-pressed={view === 'inbox'} onClick={() => setView('inbox')}>인박스</button>
-      <button type="button" className="inbox-refresh" aria-pressed={view === 'docs'} onClick={() => { setDocToOpen(null); setView('docs'); }}>문서</button>
+      <button type="button" className="inbox-refresh" aria-pressed={view === 'inbox'} onClick={() => go({ view: 'inbox', doc: null })}>인박스</button>
+      <button type="button" className="inbox-refresh" aria-pressed={view === 'docs'} onClick={() => go({ view: 'docs', doc: null })}>문서</button>
     </nav>
     {view === 'inbox'
       ? <Inbox client={backend!} cryptoKey={cryptoKey} sourceLabel={sourceLabel || null} ownerId={session.userId}
-          onOpenDoc={id => { setDocToOpen(id); setView('docs'); }} />
-      : <DocsPanel client={backend!} accountKey={cryptoKey} ownerId={session.userId} initialOpenId={docToOpen} />}
+          onOpenDoc={id => go({ view: 'docs', doc: id })} />
+      : <DocsPanel client={backend!} accountKey={cryptoKey} ownerId={session.userId}
+          openId={openDoc} onOpen={id => go({ view: 'docs', doc: id })} onClose={closeDoc} />}
   </>}</Vault><section className="panel account-panel">
     <p className="eyebrow">내 계정</p>
     <h1>연결되었습니다.</h1>
