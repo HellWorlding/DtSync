@@ -18,6 +18,8 @@
 - 초대제 가입: 마이그레이션 `020_invites`, `supabase/tests/invites.sql`, `packages/shared/src/inbox/invites.ts`, `apps/web/src/auth/Invites.tsx`, 가입 화면, `apps/web/e2e/invite.spec.ts`. `Backend`에 `signUp`이 추가됐다. 사용자가 `npm run verify`를 돌려 SQL 테스트와 e2e 9개 중 8개가 통과했고, 실패한 1개(짧은 비밀번호 안내)를 고친 뒤 `npm run test:e2e -- invite` 2개가 통과했다. 고친 뒤 전체를 다시 돌리지는 않았다. 운영에는 2026-12-30에 적용했다: `020` 적용, 관리자 1명 지정, Before User Created 훅 연결, 가입 허용 켬, 확인 메일 끔. 밖에서 코드 없는 가입과 가짜 코드 가입이 `INVITE_INVALID`(403)로 거절되는 것을 확인했다. 웹앱 재배포와 운영에서의 실제 초대 가입은 아직이다.
 - 운영 대시보드의 인증 설정은 프로젝트 소유 계정으로만 바꿀 수 있다(Developer 역할은 화면이 잠긴다).
 - 로컬 스택 주의: `supabase link`가 `supabase/.temp/rest-version`에 `v17.2`를 적어 로컬 시작이 이미지 없음으로 실패했다. 파일을 `rest-version.linked`로 옮겨 해결했다. 다시 link하면 재발할 수 있다. CLI는 3.6.0(최신 3.8.0).
+- 문서 공유(미커밋, 운영 미적용, 로컬 DB·브라우저 미검증): 마이그레이션 `021_doc_sharing`, `supabase/tests/doc_sharing.sql`, `packages/shared/src/inbox/sharing.ts`, `docs.ts`의 주인 ID 분리, `apps/web/src/docs/{SharePanel.tsx,shareKeys.ts}`, `DocsPanel`·`DocEditor` 수정, 메모리 백엔드와 계약 검사, `apps/web/e2e/doc-sharing.spec.ts`. 통과한 것은 `tsc`, `npm run check` 33개, 빌드뿐이다. SQL 테스트와 e2e는 한 번도 돌리지 않았으므로 `npm run verify`에서 고칠 곳이 나올 수 있다. 특히 `021`이 `realtime.messages`의 쓰기 정책을 `alter policy`로 바꾸는 부분과, 공유받은 계정이 Realtime으로 `doc_versions` 변경을 받는지는 실제 스택에서만 확인된다. 계약은 `DOCS/CONTRACTS.md`의 "문서 공유".
+- CI: GitHub Actions 실행 환경을 `ubuntu-24.04`로 고정했다. `ubuntu-latest`(26.04)를 Playwright 1.57.0이 지원하지 않아서다. 사용자 결정(2026-12-31): 지금은 고정하고, Playwright 업그레이드와 `ubuntu-latest` 복귀는 나중에 mcquiz와 함께 한다.
 - 운영에서 확인 못 한 것: 문서 실시간 중계(마이그레이션 016 정책), 정리 작업(Edge Function 배포와 일정), 실제 기기(iPad·Windows·프린트방).
 - 그 뒤 기능: 다른 계정과 문서 공유, 비밀번호 하나로 로그인.
 

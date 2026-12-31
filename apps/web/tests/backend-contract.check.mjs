@@ -15,6 +15,7 @@ const ERROR_NAMES = [
   'INVALID_FILE', 'INVALID_EXPIRY', 'UPLOAD_INCOMPLETE', 'SIZE_MISMATCH', 'NOT_FOUND', 'QUOTA_EXCEEDED',
   'INVALID_ACCOUNT_KEY', 'KEY_CHANGED_ELSEWHERE', 'UPDATE_TOO_LARGE', 'COMPACTION_REQUIRED', 'INVALID_SEQUENCE',
   'INVALID_LIMIT', 'INVALID_CURSOR', 'FORBIDDEN', 'INVALID_INVITE',
+  'READ_ONLY', 'INVALID_SHARE', 'INVALID_SHARE_KEY',
 ];
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -654,6 +655,204 @@ export async function runContract(lib, makeEnv) {
     console.log('PASS invites: only an administrator issues codes; a code admits its number of accounts once, within its terms, and the server never receives it before use');
   }
 
+  // --- Sharing one document with another account --------------------------------------
+  {
+    const town = await makeEnv();
+    const annId = town.createAccount('ann@example.test', 'login-password-ann');
+    const benId = town.createAccount('ben@example.test', 'login-password-ben');
+    const calId = town.createAccount('cal@example.test', 'login-password-cal');
+    town.createAccount('dee@example.test', 'login-password-dee');
+    const ann = spy(town.device());
+    const annPhone = spy(town.device());
+    const ben = spy(town.device());
+    const cal = spy(town.device());
+    const dee = spy(town.device());
+    await ann.signIn('ann@example.test', 'login-password-ann');
+    await annPhone.signIn('ann@example.test', 'login-password-ann');
+    await ben.signIn('ben@example.test', 'login-password-ben');
+    await cal.signIn('cal@example.test', 'login-password-cal');
+    await dee.signIn('dee@example.test', 'login-password-dee');
+    const annKey = await lib.setUpAccountKey(ann, 'ann synthetic passphrase', annId, iterations);
+    const benKey = await lib.setUpAccountKey(ben, 'ben synthetic passphrase', benId, iterations);
+    const calKey = await lib.setUpAccountKey(cal, 'cal synthetic passphrase', calId, iterations);
+
+    // Key pairs: two devices setting up at once end with one pair; the private half is sealed.
+    await refused(ann.rpc('init_share_key', { p_public_key: 'short', p_enc_private_key: envelope(200), p_expected_owner: annId }), 'INVALID_SHARE_KEY');
+    await refused(ann.rpc('init_share_key', { p_public_key: 'A'.repeat(122) + '==', p_enc_private_key: envelope(200), p_expected_owner: benId }), 'ACCOUNT_CHANGED');
+    const [annPair, annPhonePair] = await Promise.all([lib.ensureShareKeys(ann, annKey, annId), lib.ensureShareKeys(annPhone, annKey, annId)]);
+    assert.equal(annPair.publicKey, annPhonePair.publicKey);
+    assert.equal((await lib.ensureShareKeys(ann, annKey, annId)).publicKey, annPair.publicKey);
+    const benPair = await lib.ensureShareKeys(ben, benKey, benId);
+    const calPair = await lib.ensureShareKeys(cal, calKey, calId);
+    assert.notEqual(benPair.publicKey, annPair.publicKey);
+    const storedPair = town.inspect().shareKeys.get(annId);
+    await rejects(lib.openShareKeys(benKey, annId, storedPair), 'DECRYPT_FAILED');
+    await rejects(lib.openShareKeys(annKey, benId, storedPair), 'DECRYPT_FAILED');
+    assert.match(await lib.shareFingerprint(annPair.publicKey), /^[0-9a-f]{4}( [0-9a-f]{4}){3}$/);
+    assert.notEqual(await lib.shareFingerprint(annPair.publicKey), await lib.shareFingerprint(benPair.publicKey));
+
+    // Looking someone up: an unknown address and an account without a pair answer the same.
+    const benTarget = await lib.findShareTarget(ann, '  BEN@example.test ');
+    assert.deepEqual(benTarget, { user_id: benId, public_key: benPair.publicKey });
+    await rejects(lib.findShareTarget(ann, 'nobody@example.test'), 'NOT_FOUND');
+    await rejects(lib.findShareTarget(ann, 'dee@example.test'), 'NOT_FOUND');
+    const calTarget = await lib.findShareTarget(ann, 'cal@example.test');
+
+    // Before sharing, the document does not exist for anyone else.
+    const shared = await lib.prepareDoc(annKey, annId, '함께 보는 문서');
+    await lib.createDoc(ann, shared, annId);
+    const first = new Y.Doc();
+    first.getText('body').insert(0, '처음 내용');
+    await lib.appendDocUpdate(ann, shared.key, annId, shared.id, Y.encodeStateAsUpdate(first));
+    await refused(ben.rpc('get_doc_updates', { p_id: shared.id, p_after_seq: 0 }), 'NOT_FOUND');
+    await refused(ben.rpc('append_doc_update', { p_id: shared.id, p_enc_update: envelope() }), 'NOT_FOUND');
+    await refused(ben.rpc('compact_doc', { p_id: shared.id, p_upto_seq: 1, p_enc_snapshot: envelope() }), 'NOT_FOUND');
+    await refused(ben.rpc('list_doc_shares', { p_id: shared.id }), 'NOT_FOUND');
+    await refused(ben.rpc('unshare_doc', { p_id: shared.id, p_member_id: benId }), 'NOT_FOUND');
+    await refused(ben.rpc('share_doc', { p_id: shared.id, p_member_id: calId, p_enc_key: envelope(84), p_role: 'edit' }), 'NOT_FOUND');
+    assert.deepEqual(await lib.listDocs(ben, benKey, benId, benPair), []);
+
+    // Sharing: refusals first, then one member who may edit.
+    await rejects(lib.shareDoc(ann, annKey, annPair, annId, shared.id, { user_id: annId, public_key: annPair.publicKey }, 'edit'), 'INVALID_SHARE');
+    await refused(ann.rpc('share_doc', { p_id: shared.id, p_member_id: annId, p_enc_key: envelope(84), p_role: 'edit' }), 'INVALID_SHARE');
+    await refused(ann.rpc('share_doc', { p_id: shared.id, p_member_id: benId, p_enc_key: envelope(84), p_role: 'own' }), 'INVALID_SHARE');
+    await refused(ann.rpc('share_doc', { p_id: shared.id, p_member_id: benId, p_enc_key: 'x', p_role: 'edit' }), 'INVALID_ENVELOPE');
+    await refused(ann.rpc('share_doc', { p_id: shared.id, p_member_id: randomUUID(), p_enc_key: envelope(84), p_role: 'edit' }), 'NOT_FOUND');
+    await refused(ann.rpc('share_doc', { p_id: randomUUID(), p_member_id: benId, p_enc_key: envelope(84), p_role: 'edit' }), 'NOT_FOUND');
+    town.loseNextResponse('share_doc');
+    await rejects(lib.shareDoc(ann, annKey, annPair, annId, shared.id, benTarget, 'edit'), 'NETWORK_ERROR');
+    await lib.shareDoc(ann, annKey, annPair, annId, shared.id, benTarget, 'edit');
+    assert.deepEqual((await lib.listDocMembers(ann, shared.id)).map(member => [member.member_id, member.email, member.role, member.public_key]),
+      [[benId, 'ben@example.test', 'edit', benPair.publicKey]]);
+
+    // The member lists, opens and edits it; every envelope stays bound to the owner's id.
+    const [listed] = await lib.listDocs(ben, benKey, benId, benPair);
+    assert.deepEqual([listed.id, listed.title, listed.owner_id, listed.owner_email, listed.role, listed.unreadable],
+      [shared.id, '함께 보는 문서', annId, 'ann@example.test', 'edit', false]);
+    assert.equal((await lib.listDocs(ben, benKey, benId, null))[0].unreadable, true);
+    const benView = await lib.openDoc(ben, benKey, benId, shared.id, benPair);
+    assert.deepEqual([benView.owner_id, benView.role, benView.title], [annId, 'edit', '함께 보는 문서']);
+    const benCopy = new Y.Doc();
+    for (const row of benView.updates) Y.applyUpdate(benCopy, row.data);
+    assert.equal(benCopy.getText('body').toString(), '처음 내용');
+    benCopy.getText('body').insert(0, '벤이 쓴 줄\n');
+    const seq = await lib.appendDocUpdate(ben, benView.key, annId, shared.id, Y.encodeStateAsUpdate(benCopy));
+    const annCopy = new Y.Doc();
+    for (const row of (await lib.openDoc(ann, annKey, annId, shared.id, annPair)).updates) Y.applyUpdate(annCopy, row.data);
+    assert.equal(annCopy.getText('body').toString(), '벤이 쓴 줄\n처음 내용');
+    await lib.compactDoc(ben, benView.key, annId, shared.id, seq, Y.encodeStateAsUpdate(benCopy));
+    // Owner-only operations stay closed to a member, as if the document were not there.
+    await refused(ben.rpc('rename_doc', { p_id: shared.id, p_enc_meta: envelope() }), 'NOT_FOUND');
+    await refused(ben.rpc('delete_doc', { p_id: shared.id }), 'NOT_FOUND');
+    await refused(ben.rpc('list_doc_shares', { p_id: shared.id }), 'NOT_FOUND');
+    await refused(ben.rpc('share_doc', { p_id: shared.id, p_member_id: calId, p_enc_key: envelope(84), p_role: 'edit' }), 'NOT_FOUND');
+    await refused(ben.rpc('unshare_doc', { p_id: shared.id, p_member_id: calId }), 'NOT_FOUND');
+    // A third account still sees nothing, and what the server holds is not the key.
+    await refused(cal.rpc('get_doc_updates', { p_id: shared.id, p_after_seq: 0 }), 'NOT_FOUND');
+    const serverCopy = town.inspect().docs.find(doc => doc.id === shared.id);
+    const wrappedForBen = serverCopy.shares.get(benId).enc_key;
+    await rejects(lib.unwrapSharedDocKey(calPair, annPair.publicKey, wrappedForBen, annId, shared.id, benId), 'DECRYPT_FAILED');
+    await rejects(lib.unwrapSharedDocKey(calPair, annPair.publicKey, wrappedForBen, annId, shared.id, calId), 'DECRYPT_FAILED');
+    // The wrapped key works for this owner, document and member only, and not when altered.
+    const other = await lib.prepareDoc(annKey, annId, '다른 문서');
+    await lib.createDoc(ann, other, annId);
+    await rejects(lib.unwrapSharedDocKey(benPair, annPair.publicKey, wrappedForBen, annId, other.id, benId), 'DECRYPT_FAILED');
+    await rejects(lib.unwrapSharedDocKey(benPair, annPair.publicKey, wrappedForBen, benId, shared.id, benId), 'DECRYPT_FAILED');
+    await rejects(lib.unwrapSharedDocKey(benPair, annPair.publicKey, wrappedForBen, annId, shared.id, calId), 'DECRYPT_FAILED');
+    await rejects(lib.unwrapSharedDocKey(benPair, calPair.publicKey, wrappedForBen, annId, shared.id, benId), 'DECRYPT_FAILED');
+    const altered = lib.fromBase64(wrappedForBen);
+    altered[altered.length - 1] ^= 1;
+    await rejects(lib.unwrapSharedDocKey(benPair, annPair.publicKey, lib.toBase64(altered), annId, shared.id, benId), 'DECRYPT_FAILED');
+    await rejects(lib.unwrapSharedDocKey(benPair, 'not a key', wrappedForBen, annId, shared.id, benId), 'DECRYPT_FAILED');
+    await lib.unwrapSharedDocKey(benPair, annPair.publicKey, wrappedForBen, annId, shared.id, benId);
+    // The account key cannot open a member's copy, and the member's pair cannot open the owner's.
+    assert.ok(![...ann.calls, ...ben.calls].some(call => JSON.stringify(call.args ?? {}).includes('처음 내용')));
+
+    // Change signals and the live channel reach the member; a viewer listens but cannot send.
+    const benSignals = [];
+    const calSignals = [];
+    const benWatch = ben.watch('doc_versions', 'doc_id', shared.id, row => benSignals.push(row.head_seq), () => undefined);
+    const calWatch = cal.watch('doc_versions', 'doc_id', shared.id, row => calSignals.push(row.head_seq), () => undefined);
+    const heard = { ann: [], ben: [], cal: [] };
+    const status = {};
+    const annLive = ann.relay(`doc:${shared.id}`, (event, payload) => heard.ann.push([event, payload.n]), connected => { status.ann = connected; });
+    const benLive = ben.relay(`doc:${shared.id}`, (event, payload) => heard.ben.push([event, payload.n]), connected => { status.ben = connected; });
+    const calLive = cal.relay(`doc:${shared.id}`, (event, payload) => heard.cal.push([event, payload.n]), connected => { status.cal = connected; });
+    await until(() => status.ann === true && status.ben === true && status.cal === false, 'channels settled');
+    await lib.appendDocUpdate(ann, shared.key, annId, shared.id, Y.encodeStateAsUpdate(first));
+    await until(() => benSignals.length === 1, 'member receives the change signal');
+    benLive.send('u', { n: 1 });
+    annLive.send('u', { n: 2 });
+    await until(() => heard.ann.length === 1 && heard.ben.length === 1, 'live frames between owner and member');
+    assert.deepEqual([heard.ann, heard.ben, heard.cal, calSignals], [[['u', 1]], [['u', 2]], [], []]);
+
+    // Reduced to viewing: reads continue, writes and live sending are refused.
+    await lib.shareDoc(ann, annKey, annPair, annId, shared.id, benTarget, 'view');
+    assert.equal((await lib.listDocMembers(ann, shared.id)).length, 1);
+    const viewed = await lib.openDoc(ben, benKey, benId, shared.id, benPair);
+    assert.equal(viewed.role, 'view');
+    assert.equal((await lib.listDocs(ben, benKey, benId, benPair))[0].role, 'view');
+    await rejects(lib.appendDocUpdate(ben, viewed.key, annId, shared.id, Y.encodeStateAsUpdate(benCopy)), 'READ_ONLY');
+    await rejects(lib.compactDoc(ben, viewed.key, annId, shared.id, viewed.head_seq, Y.encodeStateAsUpdate(benCopy)), 'READ_ONLY');
+    benLive.send('u', { n: 3 });
+    annLive.send('u', { n: 4 });
+    await until(() => heard.ben.length === 2, 'viewer still listens');
+    await settle(10);
+    assert.deepEqual(heard.ann, [['u', 1]]);
+
+    // A document holds a bounded number of members.
+    const crowded = await makeEnv({ docMembers: 1 });
+    if (crowded.limitsApplied) {
+      const hostId = crowded.createAccount('host@example.test', 'login-password-host');
+      const guestIds = ['g1', 'g2'].map(name => crowded.createAccount(`${name}@example.test`, `login-password-${name}`));
+      const host = spy(crowded.device());
+      await host.signIn('host@example.test', 'login-password-host');
+      const hostKey = await lib.setUpAccountKey(host, 'host synthetic passphrase', hostId, iterations);
+      const hostPair = await lib.ensureShareKeys(host, hostKey, hostId);
+      const targets = [];
+      for (const [index, name] of ['g1', 'g2'].entries()) {
+        const guest = spy(crowded.device());
+        await guest.signIn(`${name}@example.test`, `login-password-${name}`);
+        const guestKey = await lib.setUpAccountKey(guest, `${name} synthetic passphrase`, guestIds[index], iterations);
+        await lib.ensureShareKeys(guest, guestKey, guestIds[index]);
+        targets.push(await lib.findShareTarget(host, `${name}@example.test`));
+      }
+      const full = await lib.prepareDoc(hostKey, hostId, '정원이 찬 문서');
+      await lib.createDoc(host, full, hostId);
+      await lib.shareDoc(host, hostKey, hostPair, hostId, full.id, targets[0], 'edit');
+      await rejects(lib.shareDoc(host, hostKey, hostPair, hostId, full.id, targets[1], 'edit'), 'QUOTA_EXCEEDED');
+      await lib.shareDoc(host, hostKey, hostPair, hostId, full.id, targets[0], 'view');
+    }
+
+    // Leaving and removal: access ends at once, for reads, signals and the channel.
+    await lib.shareDoc(ann, annKey, annPair, annId, shared.id, calTarget, 'edit');
+    await until(() => status.cal === false, 'a channel opened before sharing stays closed until reopened');
+    await lib.unshareDoc(cal, shared.id, calId);
+    await refused(cal.rpc('get_doc_updates', { p_id: shared.id, p_after_seq: 0 }), 'NOT_FOUND');
+    await rejects(lib.unshareDoc(cal, shared.id, calId), 'NOT_FOUND');
+    await lib.unshareDoc(ann, shared.id, benId);
+    await lib.unshareDoc(ann, shared.id, benId);
+    await until(() => status.ben === false, 'removed member leaves the channel');
+    await refused(ben.rpc('get_doc_updates', { p_id: shared.id, p_after_seq: 0 }), 'NOT_FOUND');
+    await refused(ben.rpc('append_doc_update', { p_id: shared.id, p_enc_update: envelope() }), 'NOT_FOUND');
+    assert.deepEqual(await lib.listDocs(ben, benKey, benId, benPair), []);
+    const signalsBefore = benSignals.length;
+    await lib.appendDocUpdate(ann, shared.key, annId, shared.id, Y.encodeStateAsUpdate(first));
+    annLive.send('u', { n: 5 });
+    await settle(10);
+    assert.equal(benSignals.length, signalsBefore);
+    assert.equal(heard.ben.length, 2);
+
+    // Deleting a document ends its shares.
+    await lib.shareDoc(ann, annKey, annPair, annId, shared.id, benTarget, 'edit');
+    await lib.deleteDoc(ann, shared.id);
+    await refused(ben.rpc('get_doc_updates', { p_id: shared.id, p_after_seq: 0 }), 'NOT_FOUND');
+    assert.deepEqual(await lib.listDocs(ben, benKey, benId, benPair), []);
+    assert.equal(town.inspect().docs.find(doc => doc.id === shared.id).shares.size, 0);
+    for (const channel of [annLive, benLive, calLive, benWatch, calWatch]) channel.close();
+    console.log('PASS sharing: a document opens only for its owner and the members it was wrapped for; viewers cannot write; removal and deletion end access');
+  }
+
   const missing = ERROR_NAMES.filter(name => !seen.has(name));
   assert.deepEqual(missing, [], `error names never produced: ${missing.join(', ')}`);
   console.log(`PASS errors: all ${ERROR_NAMES.length} contract error names were produced by the server at least once`);
@@ -670,6 +869,7 @@ try {
     `export { sealFile, beginFile, finishFile, downloadFile } from '${root}/packages/shared/src/inbox/files';`,
     `export * from '${root}/packages/shared/src/inbox/docs';`,
     `export * from '${root}/packages/shared/src/inbox/invites';`,
+    `export * from '${root}/packages/shared/src/inbox/sharing';`,
     `export * from '${root}/apps/web/src/files/upload';`,
     `export * from '${root}/apps/web/src/docs/docSession';`,
     `export * from '${root}/apps/web/src/backend/memory';`,

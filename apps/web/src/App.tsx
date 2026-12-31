@@ -7,6 +7,7 @@ import { Invites } from './auth/Invites';
 import { normalizeInviteCode } from '../../../packages/shared/src/inbox/invites';
 import { Inbox } from './inbox/Inbox';
 import { DocsPanel } from './docs/DocsPanel';
+import { loadShareKeys } from './docs/shareKeys';
 
 const MIN_PASSWORD_LENGTH = 12;
 
@@ -108,6 +109,15 @@ function SignIn() {
   </section>;
 }
 
+// Publishes this account's sharing key pair as soon as the inbox is unlocked, so that
+// others can share a document with it. A failure only delays that; nothing waits on it.
+function ShareKeySetup({ accountKey, ownerId }: { accountKey: CryptoKey; ownerId: string }) {
+  useEffect(() => {
+    void loadShareKeys(backend!, accountKey, ownerId).catch(() => undefined);
+  }, [accountKey, ownerId]);
+  return null;
+}
+
 function Account({ session }: { session: BackendSession }) {
   const [name, setName] = useState(() => getDeviceName(session.userId));
   const [sourceLabel, setSourceLabel] = useState(() => getDeviceName(session.userId));
@@ -143,6 +153,7 @@ function Account({ session }: { session: BackendSession }) {
   }
 
   return <><Vault client={backend!} ownerId={session.userId}>{cryptoKey => <>
+    <ShareKeySetup accountKey={cryptoKey} ownerId={session.userId} />
     <nav className="view-switch" aria-label="화면 선택">
       <button type="button" className="inbox-refresh" aria-pressed={view === 'inbox'} onClick={() => setView('inbox')}>인박스</button>
       <button type="button" className="inbox-refresh" aria-pressed={view === 'docs'} onClick={() => { setDocToOpen(null); setView('docs'); }}>문서</button>

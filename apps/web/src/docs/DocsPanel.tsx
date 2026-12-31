@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Backend } from '../../../../packages/shared/src/inbox/backend';
 import { createDoc, deleteDoc, listDocs, prepareDoc, type DocSummary, type NewDoc } from '../../../../packages/shared/src/inbox/docs';
+import { shareFingerprint, unshareDoc, type ShareKeys } from '../../../../packages/shared/src/inbox/sharing';
 import { DocEditor } from './DocEditor';
+import { SharePanel } from './SharePanel';
+import { loadShareKeys } from './shareKeys';
 import './docs.css';
 
 function describe(error: unknown): string {
@@ -11,19 +14,31 @@ function describe(error: unknown): string {
   return '요청을 처리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.';
 }
 
-// Documents that every device of the account can edit at the same time.
+// Documents that every device of the account can edit at the same time, and that
+// can be shared one by one with other accounts.
 export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }: { client: Backend; accountKey: CryptoKey; ownerId: string; initialOpenId?: string | null }) {
   const [docs, setDocs] = useState<DocSummary[] | null>(null);
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(initialOpenId);
+  const [shareKeys, setShareKeys] = useState<ShareKeys | null>(null);
+  const [keysTried, setKeysTried] = useState(false);
+  const [sharingId, setSharingId] = useState<string | null>(null);
+  const [fingerprint, setFingerprint] = useState('');
   const prepared = useRef<{ title: string; doc: NewDoc } | null>(null);
   const mounted = useRef(true);
 
   const refresh = useCallback(async () => {
     try {
-      const listed = await listDocs(client, accountKey, ownerId);
+      // Without the pair, own documents still list; shared ones show as unreadable.
+      const keys = await loadShareKeys(client, accountKey, ownerId).catch(() => null);
+      if (mounted.current) {
+        setShareKeys(keys);
+        setKeysTried(true);
+        if (keys) void shareFingerprint(keys.publicKey).then(value => { if (mounted.current) setFingerprint(value); }).catch(() => undefined);
+      }
+      const listed = await listDocs(client, accountKey, ownerId, keys);
       if (mounted.current) { setDocs(listed); setError(''); }
     } catch (reason) {
       if (mounted.current) setError(describe(reason));
@@ -69,7 +84,19 @@ export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }:
     }
   }
 
-  if (openId) return <DocEditor client={client} accountKey={accountKey} ownerId={ownerId} docId={openId}
+  async function leave(id: string) {
+    setError('');
+    try {
+      await unshareDoc(client, id, ownerId);
+      await refresh();
+    } catch (reason) {
+      if (mounted.current) setError(describe(reason));
+    }
+  }
+
+  // A document opened from the inbox may start before the pair has been looked up.
+  if (openId && !keysTried) return <p className="hint" role="status">문서를 여는 중…</p>;
+  if (openId) return <DocEditor client={client} accountKey={accountKey} ownerId={ownerId} docId={openId} shareKeys={shareKeys}
     onClose={() => { setOpenId(null); void refresh(); }} />;
 
   return <section className="inbox docs">
@@ -85,13 +112,20 @@ export function DocsPanel({ client, accountKey, ownerId, initialOpenId = null }:
     {docs?.length === 0 && <p className="hint">아직 문서가 없습니다.</p>}
     <ul className="inbox-list doc-list">
       {docs?.map(doc => <li key={doc.id}>
-        <div className="item-meta"><span>문서</span><time dateTime={doc.updated_at}>{new Date(doc.updated_at).toLocaleString()}</time></div>
+        <div className="item-meta"><span>{doc.role === 'owner' ? '문서' : `공유받음 · ${doc.owner_email ?? '알 수 없는 계정'} · ${doc.role === 'edit' ? '편집' : '보기'}`}</span><time dateTime={doc.updated_at}>{new Date(doc.updated_at).toLocaleString()}</time></div>
         <strong>{doc.unreadable ? '이 기기의 키로 열 수 없는 문서' : doc.title}</strong>
         <div className="item-actions">
           {!doc.unreadable && <button type="button" onClick={() => setOpenId(doc.id)}>열기</button>}
-          <button type="button" onClick={() => void remove(doc.id)}>문서 삭제</button>
+          {doc.role === 'owner' && !doc.unreadable && shareKeys && <button type="button" aria-expanded={sharingId === doc.id}
+            onClick={() => setSharingId(sharingId === doc.id ? null : doc.id)}>공유</button>}
+          {doc.role === 'owner'
+            ? <button type="button" onClick={() => void remove(doc.id)}>문서 삭제</button>
+            : <button type="button" onClick={() => void leave(doc.id)}>공유 나가기</button>}
         </div>
+        {sharingId === doc.id && shareKeys && <SharePanel client={client} accountKey={accountKey} shareKeys={shareKeys} ownerId={ownerId} docId={doc.id}
+          onClose={() => setSharingId(null)} />}
       </li>)}
     </ul>
+    {fingerprint && <p className="hint">내 키 확인값 <code>{fingerprint}</code> · 문서를 공유받을 때 상대 화면의 값과 비교할 수 있습니다.</p>}
   </section>;
 }

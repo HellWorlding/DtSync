@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Backend, RelayChannel } from '../../../../packages/shared/src/inbox/backend';
 import * as Y from 'yjs';
-import { appendDocUpdate, compactDoc, fetchDocUpdates, openDoc, openLiveFrame, sealLiveFrame } from '../../../../packages/shared/src/inbox/docs';
+import { appendDocUpdate, compactDoc, fetchDocUpdates, openDoc, openLiveFrame, sealLiveFrame, type DocRole } from '../../../../packages/shared/src/inbox/docs';
+import type { ShareKeys } from '../../../../packages/shared/src/inbox/sharing';
 import { DEFAULT_ZOOM, ZOOM_STEPS, pageSize, stepZoom, toDocumentPoint } from './geometry';
 import { applyTextChange, createDocSession, shiftIndex, type DocSession, type DocSessionState, type Stroke } from './docSession';
 
@@ -22,7 +23,8 @@ interface InkFrame { id: string; color: string; width: number; from: number; poi
 function describe(error: unknown): string {
   const message = typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : '';
   if (message.includes('DECRYPT_FAILED')) return '이 기기의 키로 열 수 없는 문서입니다.';
-  if (message.includes('NOT_FOUND')) return '문서를 찾을 수 없습니다. 다른 기기에서 지웠을 수 있습니다.';
+  if (message.includes('NOT_FOUND')) return '문서를 찾을 수 없습니다. 지워졌거나 공유가 해제되었을 수 있습니다.';
+  if (message.includes('READ_ONLY')) return '이 문서는 볼 수만 있습니다. 변경은 저장되지 않습니다.';
   if (message.includes('UPDATE_TOO_LARGE')) return '한 번에 넣은 내용이 너무 큽니다. 나눠서 넣어 주세요.';
   if (message.includes('AUTH_REQUIRED') || message.includes('JWT')) return '로그인이 만료되었습니다. 다시 로그인해 주세요.';
   return '변경을 저장하지 못했습니다. 연결되면 다시 보냅니다.';
@@ -39,16 +41,22 @@ function pathOf(points: number[]): string {
 }
 
 // One document: typed text and a pen layer over it, both merged across devices.
-export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
-  client: Backend; accountKey: CryptoKey; ownerId: string; docId: string; onClose: () => void;
+// `ownerId` is the signed-in account. A shared document belongs to someone else, and
+// everything encrypted for it is bound to that owner's id, learned when it is opened.
+export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null, onClose }: {
+  client: Backend; accountKey: CryptoKey; ownerId: string; docId: string; shareKeys?: ShareKeys | null; onClose: () => void;
 }) {
+  const [role, setRole] = useState<DocRole>('owner');
   const [state, setState] = useState<DocSessionState>({ status: 'loading', title: '', saving: false, error: null });
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [tool, setTool] = useState<Tool>('type');
   const [color, setColor] = useState<string>(COLORS[0][0]);
   const [inkVisible, setInkVisible] = useState(true);
   // View settings of this device only; neither is shared with other devices.
-  const [viewOnly, setViewOnly] = useState(false);
+  const [viewChosen, setViewOnly] = useState(false);
+  // A member who may only view cannot leave this mode.
+  const readOnly = role === 'view';
+  const viewOnly = viewChosen || readOnly;
   const [zoom, setZoom] = useState<number>(DEFAULT_ZOOM);
   const scale = useRef(1);
   const [draft, setDraft] = useState<Stroke | null>(null);
@@ -94,11 +102,20 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
 
   useEffect(() => {
     let key: CryptoKey | null = null;
+    let docOwner = ownerId;
+    let canWrite = true;
     const current = createDocSession({
-      open: async () => { const opened = await openDoc(client, accountKey, ownerId, docId); key = opened.key; return opened; },
-      fetch: after => fetchDocUpdates(client, key!, ownerId, docId, after),
-      append: update => appendDocUpdate(client, key!, ownerId, docId, update),
-      compact: (upto, snapshot) => compactDoc(client, key!, ownerId, docId, upto, snapshot),
+      open: async () => {
+        const opened = await openDoc(client, accountKey, ownerId, docId, shareKeys);
+        key = opened.key;
+        docOwner = opened.owner_id;
+        canWrite = opened.role !== 'view';
+        setRole(opened.role);
+        return opened;
+      },
+      fetch: after => fetchDocUpdates(client, key!, docOwner, docId, after),
+      append: update => appendDocUpdate(client, key!, docOwner, docId, update),
+      compact: (upto, snapshot) => compactDoc(client, key!, docOwner, docId, upto, snapshot),
     }, setState, { onLocalUpdate: update => relay(update) });
     session.current = current;
     let closed = false;
@@ -118,21 +135,21 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       const merged = new Uint8Array(batch.length === 1 ? batch[0] : Y.mergeUpdates(batch));
       if (merged.length > MAX_LIVE_BYTES) return;
       try {
-        const d = await sealLiveFrame(key, ownerId, docId, merged);
+        const d = await sealLiveFrame(key, docOwner, docId, merged);
         if (!closed && liveReady) liveChannel.send('u', { d });
       } catch {
         // The saved path still delivers this change.
       }
     }
     function relay(update: Uint8Array) {
-      if (!liveReady) return;
+      if (!liveReady || !canWrite) return;
       outbox.push(update);
       outTimer ??= window.setTimeout(() => void flushRelay(), LIVE_MS);
     }
     sendInk.current = frame => {
-      if (!liveReady || !key || !liveChannel) return;
+      if (!liveReady || !key || !liveChannel || !canWrite) return;
       const channel = liveChannel;
-      void sealLiveFrame(key, ownerId, docId, new Uint8Array(new TextEncoder().encode(JSON.stringify(frame))))
+      void sealLiveFrame(key, docOwner, docId, new Uint8Array(new TextEncoder().encode(JSON.stringify(frame))))
         .then(d => { if (!closed && liveReady) channel.send('ink', { d }); })
         .catch(() => undefined);
     };
@@ -184,7 +201,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       showText();
       showStrokes();
       if (!key) return;
-      const open = async (payload: unknown) => openLiveFrame(key!, ownerId, docId, String((payload as { d?: unknown } | null)?.d));
+      const open = async (payload: unknown) => openLiveFrame(key!, docOwner, docId, String((payload as { d?: unknown } | null)?.d));
       liveChannel = client.relay(`doc:${docId}`, (event, payload) => {
         if (event === 'u') void open(payload).then(data => { if (!closed) current.applyLive(data); }).catch(() => undefined);
         if (event === 'ink') {
@@ -224,7 +241,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
       session.current = null;
       signal.close();
     };
-  }, [client, accountKey, ownerId, docId]);
+  }, [client, accountKey, ownerId, docId, shareKeys]);
 
   useEffect(() => {
     scale.current = zoom / 100;
@@ -242,6 +259,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
     const current = session.current;
     if (!area || !current || current.getState().status !== 'ready') return;
     const previous = current.text.toString();
+    if (readOnly) { area.value = previous; return; }
     if (area.value.length - previous.length > MAX_PASTE_CHARS) {
       area.value = previous;
       setNotice('한 번에 붙여넣기에는 너무 깁니다. 나눠서 붙여넣어 주세요.');
@@ -339,8 +357,9 @@ export function DocEditor({ client, accountKey, ownerId, docId, onClose }: {
         onClick={() => { setInkVisible(!inkVisible); setTool('type'); }}>{inkVisible ? '펜 숨기기' : '펜 보이기'}</button>
     </div>
     <div className="doc-toolbar" role="toolbar" aria-label="보기 설정">
-      <button type="button" className="inbox-refresh" aria-pressed={viewOnly}
-        onClick={() => { setViewOnly(!viewOnly); setTool('type'); }}>보기 전용</button>
+      <button type="button" className="inbox-refresh" aria-pressed={viewOnly} disabled={readOnly}
+        onClick={() => { setViewOnly(!viewChosen); setTool('type'); }}>보기 전용</button>
+      {readOnly && <span className="hint">보기 권한으로 공유받은 문서입니다.</span>}
       <button type="button" className="inbox-refresh" disabled={zoom === ZOOM_STEPS[0]} onClick={() => setZoom(stepZoom(zoom, -1))}>축소</button>
       <span className="doc-zoom" aria-label="확대 비율">{zoom}%</span>
       <button type="button" className="inbox-refresh" disabled={zoom === ZOOM_STEPS[ZOOM_STEPS.length - 1]} onClick={() => setZoom(stepZoom(zoom, 1))}>확대</button>
