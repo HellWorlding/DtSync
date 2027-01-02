@@ -290,3 +290,43 @@ test('인박스 글의 "함께 수정"은 어느 기기에서 눌러도 같은 �
   await mac.getByRole('button', { name: '문서', exact: true }).click();
   await expect(mac.locator('.doc-list li')).toHaveCount(1);
 });
+
+test('같은 문서를 연 다른 기기와 그 커서 위치가 보인다', async ({ browser }) => {
+  const user = await createUser();
+  const mac = await open(browser, user);
+  const windows = await open(browser, user);
+  const title = `가상 함께 보기 ${randomUUID().slice(0, 8)}`;
+
+  await mac.getByLabel('새 문서 제목').fill(title);
+  await mac.getByRole('button', { name: '문서 만들기', exact: true }).click();
+  await expect(mac.getByLabel('문서 내용')).toBeEnabled();
+  await mac.getByLabel('문서 내용').pressSequentially('첫 줄\n둘째 줄', { delay: 15 });
+  // Alone on the document: nobody is shown.
+  await expect(mac.locator('[data-peer]')).toHaveCount(0);
+
+  await windows.getByRole('button', { name: '문서 새로고침' }).click();
+  await windows.locator('.doc-list li', { hasText: title }).getByRole('button', { name: '열기', exact: true }).click();
+  await expect(windows.getByLabel('문서 내용')).toHaveValue('첫 줄\n둘째 줄', { timeout: 15_000 });
+
+  // The other device appears as soon as it is on the document, on both sides.
+  await expect(mac.locator('[data-peer]')).toHaveCount(1, { timeout: 15_000 });
+  await expect(windows.locator('[data-peer]')).toHaveCount(1, { timeout: 15_000 });
+  await expect(mac.locator('[data-peer]')).toHaveText('다른 기기');
+
+  // Its caret shows once it is in the text, at the place it was put.
+  await caretTo(windows, 'start');
+  await expect(mac.locator('[data-peer-caret]')).toHaveCount(1, { timeout: 15_000 });
+  const atStart = await mac.locator('[data-peer-caret]').boundingBox();
+  await caretTo(windows, 'end');
+  await expect.poll(async () => (await mac.locator('[data-peer-caret]').boundingBox())?.y ?? 0, { timeout: 15_000 }).toBeGreaterThan(atStart!.y + 10);
+  // The marks lie over the text without taking clicks or typing away from it.
+  await caretTo(mac, 'start');
+  await mac.getByLabel('문서 내용').pressSequentially('맨 앞 ', { delay: 15 });
+  await expect(windows.getByLabel('문서 내용')).toHaveValue('맨 앞 첫 줄\n둘째 줄', { timeout: 15_000 });
+  await expect(mac.locator('[data-peer-caret]')).toHaveCount(1);
+
+  // When it leaves the document it disappears.
+  await windows.getByRole('button', { name: '목록으로', exact: true }).click();
+  await expect(mac.locator('[data-peer]')).toHaveCount(0, { timeout: 20_000 });
+  await expect(mac.locator('[data-peer-caret]')).toHaveCount(0);
+});

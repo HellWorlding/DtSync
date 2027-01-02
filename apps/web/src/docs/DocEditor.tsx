@@ -5,12 +5,15 @@ import { appendDocUpdate, compactDoc, fetchDocUpdates, openDoc, openLiveFrame, s
 import type { ShareKeys } from '../../../../packages/shared/src/inbox/sharing';
 import { DEFAULT_ZOOM, ZOOM_STEPS, pageSize, stepZoom, toDocumentPoint } from './geometry';
 import { applyTextChange, createDocSession, shiftIndex, type DocSession, type DocSessionState, type Stroke } from './docSession';
+import { PRESENCE_COLORS, PRESENCE_EVENT, PRESENCE_HEARTBEAT_MS, PRESENCE_SEND_MS, caretOf, colorOf, createPeerTable, decodePresence, encodePresence,
+  labelOf, overlayPieces, rangeOf, type PeerMark } from './presence';
 
 const POLL_MS = 5_000;
 // How often typing and pen movement are relayed while they happen.
 const LIVE_MS = 70;
 const MAX_LIVE_BYTES = 150_000;
 const DRAFT_TTL_MS = 5_000;
+const PRESENCE_PRUNE_MS = 2_000;
 const MAX_POINTS = 4_000;
 const MAX_PASTE_CHARS = 60_000;
 const COLORS = [['#1d2420', '검정'], ['#c0392b', '빨강'], ['#1f6fb2', '파랑']] as const;
@@ -43,8 +46,11 @@ function pathOf(points: number[]): string {
 // One document: typed text and a pen layer over it, both merged across devices.
 // `ownerId` is the signed-in account. A shared document belongs to someone else, and
 // everything encrypted for it is bound to that owner's id, learned when it is opened.
-export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null, onClose }: {
-  client: Backend; accountKey: CryptoKey; ownerId: string; docId: string; shareKeys?: ShareKeys | null; onClose: () => void;
+// `deviceName` is what this device's owner called it; other devices of the account
+// show it next to this device's caret. `ownerEmail` is known only for a shared document.
+export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null, deviceName = '', ownerEmail = null, onClose }: {
+  client: Backend; accountKey: CryptoKey; ownerId: string; docId: string; shareKeys?: ShareKeys | null;
+  deviceName?: string; ownerEmail?: string | null; onClose: () => void;
 }) {
   const [role, setRole] = useState<DocRole>('owner');
   const [state, setState] = useState<DocSessionState>({ status: 'loading', title: '', saving: false, error: null });
@@ -63,6 +69,11 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
   const [remoteDrafts, setRemoteDrafts] = useState<Record<string, Stroke & { at: number }>>({});
   const [live, setLive] = useState(false);
   const [notice, setNotice] = useState('');
+  // Other editors on this document right now, and the text their carets are placed in.
+  const [peers, setPeers] = useState<{ marks: Array<PeerMark & { placed: boolean }>; text: string }>({ marks: [], text: '' });
+  const announce = useRef<() => void>(() => undefined);
+  const labels = useRef({ deviceName, ownerEmail });
+  labels.current = { deviceName, ownerEmail };
   const [size, setSize] = useState({ width: 0, height: 0 });
   const session = useRef<DocSession | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -82,6 +93,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
       start: Y.createRelativePositionFromTypeIndex(current.text, area.selectionStart, -1),
       end: Y.createRelativePositionFromTypeIndex(current.text, area.selectionEnd, -1),
     };
+    announce.current();
   }
 
   function fit() {
@@ -124,6 +136,12 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
     let liveReady = false;
     let outbox: Uint8Array[] = [];
     let outTimer: number | undefined;
+    // Presence: this editor's own id is random and lives only as long as the editor.
+    const selfSession = crypto.randomUUID();
+    const table = createPeerTable(selfSession);
+    let presenceTimer: number | undefined;
+    let farewell: string | null = null;
+    let shownPeers = '';
 
     // Fast path: the same encrypted changes go straight to the other devices over the
     // socket. Nothing here is stored; a lost frame is made up by the saved path.
@@ -168,6 +186,59 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
       });
     };
 
+    // Places every peer's caret in the text as it is now and hands the result to the screen.
+    const showPeers = () => {
+      const text = current.text.toString();
+      const marks = table.list().map(peer => {
+        const range = rangeOf(peer, current.doc, current.text);
+        return {
+          session: peer.session, color: PRESENCE_COLORS[peer.color],
+          label: labelOf(peer, ownerId, docOwner, labels.current.ownerEmail),
+          start: range?.start ?? 0, end: range?.end ?? 0, placed: range !== null,
+        };
+      });
+      const placed = marks.some(mark => mark.placed);
+      // The text is repeated in the overlay only while a caret has to be shown in it.
+      const signature = JSON.stringify([marks, placed ? text.length : 0, placed ? text : '']);
+      if (signature === shownPeers) return;
+      shownPeers = signature;
+      setPeers({ marks, text: placed ? text : '' });
+    };
+    const presenceFrame = (leaving: boolean) => {
+      const area = field.current;
+      const focused = !leaving && !!area && document.activeElement === area && current.getState().status === 'ready';
+      const position = focused ? caretOf(current.text, area.selectionStart, area.selectionEnd) : null;
+      return encodePresence({
+        session: selfSession, account: ownerId, name: labels.current.deviceName, color: colorOf(selfSession),
+        anchor: position?.anchor ?? null, head: position?.head ?? null, leaving,
+      });
+    };
+    // A viewer may not send on the channel, so it is not shown to the others.
+    const sendPresence = () => {
+      presenceTimer = undefined;
+      if (closed || !liveReady || !key || !liveChannel || !canWrite) return;
+      const channel = liveChannel;
+      void sealLiveFrame(key, docOwner, docId, presenceFrame(false))
+        .then(d => { if (!closed && liveReady) channel.send(PRESENCE_EVENT, { d }); })
+        .catch(() => undefined);
+    };
+    announce.current = () => { presenceTimer ??= window.setTimeout(sendPresence, PRESENCE_SEND_MS); };
+    // Sealed ahead of time: when the editor closes there is no time left to seal anything.
+    const sayGoodbye = () => {
+      if (farewell && liveReady && liveChannel && canWrite) {
+        try { liveChannel.send(PRESENCE_EVENT, { d: farewell }); } catch { /* The others drop this editor after a short silence. */ }
+      }
+    };
+    const receivePresence = (data: Uint8Array) => {
+      const frame = decodePresence(data);
+      if (!frame) return;
+      const known = table.list().some(peer => peer.session === frame.session);
+      if (!table.accept(frame, Date.now())) return;
+      showPeers();
+      // A newcomer learns about this editor at once instead of at the next heartbeat.
+      if (!known && !frame.leaving) announce.current();
+    };
+
     const showText = (event?: Y.YTextEvent) => {
       const area = field.current;
       if (!area) return;
@@ -182,6 +253,8 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
       if (document.activeElement === area) area.setSelectionRange(start, end);
       fit();
     };
+    // Carets of the others move with the text, whoever changed it.
+    const movePeers = () => showPeers();
     const showStrokes = () => {
       // Stored strokes are data from another device: only well-formed ones are drawn.
       const all = current.strokes.toArray().filter(stroke => typeof stroke?.id === 'string' && /^#[0-9a-f]{6}$/i.test(String(stroke.color))
@@ -195,6 +268,7 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
       });
     };
     current.text.observe(showText);
+    current.text.observe(movePeers);
     current.strokes.observe(showStrokes);
     void current.ready().then(async () => {
       if (closed) return;
@@ -207,8 +281,20 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
         if (event === 'ink') {
           void open(payload).then(data => { if (!closed) receiveInk(JSON.parse(new TextDecoder().decode(data)) as InkFrame); }).catch(() => undefined);
         }
-      }, isConnected => { if (!closed) { liveReady = isConnected; setLive(isConnected); } });
+        if (event === PRESENCE_EVENT) void open(payload).then(data => { if (!closed) receivePresence(data); }).catch(() => undefined);
+      }, isConnected => {
+        if (closed) return;
+        liveReady = isConnected;
+        setLive(isConnected);
+        if (isConnected) announce.current();
+        // Without the channel nothing is known about the others any more.
+        else if (table.clear()) showPeers();
+      });
+      if (canWrite) void sealLiveFrame(key, docOwner, docId, presenceFrame(true)).then(d => { farewell = d; }).catch(() => undefined);
     });
+    const heartbeat = window.setInterval(sendPresence, PRESENCE_HEARTBEAT_MS);
+    const pruner = window.setInterval(() => { if (table.prune(Date.now())) showPeers(); }, PRESENCE_PRUNE_MS);
+    window.addEventListener('pagehide', sayGoodbye);
 
     const wake = () => { if (!closed && document.visibilityState === 'visible') void current.sync(); };
     const signal = client.watch('doc_versions', 'doc_id', docId, () => wake(),
@@ -227,10 +313,16 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
     fit();
 
     return () => {
+      sayGoodbye();
       closed = true;
       liveReady = false;
       sendInk.current = () => undefined;
+      announce.current = () => undefined;
       if (outTimer !== undefined) clearTimeout(outTimer);
+      if (presenceTimer !== undefined) clearTimeout(presenceTimer);
+      clearInterval(heartbeat);
+      clearInterval(pruner);
+      window.removeEventListener('pagehide', sayGoodbye);
       liveChannel?.close();
       clearInterval(timer);
       window.removeEventListener('focus', wake);
@@ -341,11 +433,16 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
   const drawingMode = tool !== 'type' && inkVisible && !viewOnly;
   const penLocked = !inkVisible || viewOnly;
   const factor = zoom / 100;
+  const placedMarks = peers.marks.filter(mark => mark.placed);
   return <section className="doc-editor">
     <div className="doc-toolbar">
       <button type="button" className="inbox-refresh" onClick={onClose}>목록으로</button>
       <strong className="doc-title">{state.title}</strong>
       <span className="hint" role="status" data-live={live}>{state.status === 'loading' ? '불러오는 중…' : state.saving ? '저장 중…' : '저장됨'}{state.status === 'ready' && (live ? ' · 실시간' : ' · 실시간 연결 중')}</span>
+      {peers.marks.length > 0 && <span className="doc-peers" data-peers={peers.marks.length} aria-label="함께 보고 있는 기기">
+        {peers.marks.map(mark => <span key={mark.session} className="doc-peer" data-peer={mark.session}>
+          <span className="doc-peer-dot" style={{ background: mark.color }} />{mark.label}</span>)}
+      </span>}
     </div>
     <div className="doc-toolbar" role="toolbar" aria-label="편집 도구">
       <button type="button" className="inbox-refresh" aria-pressed={tool === 'type' || viewOnly} onClick={() => setTool('type')}>글</button>
@@ -372,9 +469,16 @@ export function DocEditor({ client, accountKey, ownerId, docId, shareKeys = null
       <div className="doc-page" style={{ width: size.width || undefined, transform: factor === 1 ? undefined : `scale(${factor})` }}>
       <textarea ref={field} className="doc-text" aria-label="문서 내용" spellCheck={false} disabled={state.status !== 'ready'} readOnly={drawingMode || viewOnly}
         placeholder="여기에 글을 쓰세요. 펜을 누르면 그 위에 필기할 수 있습니다." onInput={typed}
-        onSelect={rememberCaret} onKeyUp={rememberCaret} onClick={rememberCaret} onFocus={rememberCaret}
+        onSelect={rememberCaret} onKeyUp={rememberCaret} onClick={rememberCaret} onFocus={rememberCaret} onBlur={() => announce.current()}
         onCompositionStart={() => session.current?.hold(true)}
         onCompositionEnd={() => { typed(); session.current?.hold(false); }} />
+      {placedMarks.length > 0 && <div className="doc-presence" aria-hidden="true">
+        {overlayPieces(peers.text.length, placedMarks).map(piece => <span key={piece.from}>
+          {piece.carets.map(mark => <span key={mark.session} className="doc-caret" data-peer-caret={mark.session} style={{ color: mark.color }}>
+            <span className="doc-caret-tag" style={{ background: mark.color }}>{mark.label}</span></span>)}
+          <span style={piece.highlight ? { background: `${piece.highlight}33` } : undefined}>{peers.text.slice(piece.from, piece.to)}</span>
+        </span>)}
+      </div>}
       {inkVisible && <svg className="doc-ink" width={size.width} height={size.height} data-strokes={strokes.length} aria-label="펜 필기">
         {strokes.map(stroke => <path key={stroke.id} data-stroke={stroke.id} d={pathOf(stroke.points)} stroke={stroke.color} strokeWidth={stroke.width} />)}
         {Object.values(remoteDrafts).map(stroke => <path key={stroke.id} data-live d={pathOf(stroke.points)} stroke={stroke.color} strokeWidth={stroke.width} />)}

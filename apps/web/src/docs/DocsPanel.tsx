@@ -16,7 +16,7 @@ function describe(error: unknown): string {
 
 // Documents that every device of the account can edit at the same time, and that
 // can be shared one by one with other accounts.
-export function DocsPanel({ client, accountKey, ownerId, openId, onOpen, onClose }: { client: Backend; accountKey: CryptoKey; ownerId: string; openId: string | null; onOpen: (id: string) => void; onClose: () => void }) {
+export function DocsPanel({ client, accountKey, ownerId, openId, onOpen, onClose, deviceName = '' }: { client: Backend; accountKey: CryptoKey; ownerId: string; openId: string | null; onOpen: (id: string) => void; onClose: () => void; deviceName?: string }) {
   const [docs, setDocs] = useState<DocSummary[] | null>(null);
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
@@ -103,6 +103,7 @@ export function DocsPanel({ client, accountKey, ownerId, openId, onOpen, onClose
   // A document opened from the inbox may start before the pair has been looked up.
   if (openId && !keysTried) return <p className="hint" role="status">문서를 여는 중…</p>;
   if (openId) return <DocEditor client={client} accountKey={accountKey} ownerId={ownerId} docId={openId} shareKeys={shareKeys}
+    deviceName={deviceName} ownerEmail={docs?.find(doc => doc.id === openId)?.owner_email ?? null}
     onClose={onClose} />;
 
   return <section className="inbox docs">
